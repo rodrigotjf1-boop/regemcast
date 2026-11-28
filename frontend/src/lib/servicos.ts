@@ -11,7 +11,7 @@
  * campo a mais no corpo não é ignorado — é 400 na cara do usuário.
  */
 import { api, enderecoDaApi } from './api';
-import type { AjusteDeVideo, ProporcaoDoVideo, SituacaoDmsGraph, SituacaoCardapioWeb, SituacaoRegem, Segmento, ResumoSegmentos, ParametrosSegmentacao,
+import type { AjusteDeVideo, DadosDoCadastro, SituacaoDoCadastro, ProporcaoDoVideo, SituacaoDmsGraph, SituacaoCardapioWeb, SituacaoRegem, Segmento, ResumoSegmentos, ParametrosSegmentacao,
   AlvoDePublico,
   ImportacaoDaBase,
   OrcamentoDeDisparos,
@@ -185,6 +185,17 @@ export const auth = {
   /** `POST /auth/convite/aceitar` — cria a conta e já devolve a sessão. */
   aceitarConvite: (dados: DadosAceiteConvite) =>
     api.post<SessaoCriada>('/auth/convite/aceitar', dados, SEM_REDIRECT),
+
+  /** `GET /auth/cadastro` — se o cadastro direto está aberto e se a semana tem vaga. */
+  situacaoCadastro: () => api.get<SituacaoDoCadastro>('/auth/cadastro', SEM_REDIRECT),
+
+  /** `POST /auth/cadastro/codigo` — confere o CNPJ e manda o código ao e-mail. */
+  codigoCadastro: (dados: DadosDoCadastro) =>
+    api.post<{ emailMascarado: string; minutos: number; razaoSocial: string }>('/auth/cadastro/codigo', dados, SEM_REDIRECT),
+
+  /** `POST /auth/cadastro` — cria a conta e já entra (o cookie vem da API). */
+  cadastrar: (dados: DadosDoCadastro & { senha: string; codigo: string }) =>
+    api.post<SessaoCriada>('/auth/cadastro', dados, SEM_REDIRECT),
 };
 
 /** Plano e pagamento da conta (Mercado Pago). */

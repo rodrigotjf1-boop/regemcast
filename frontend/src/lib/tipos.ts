@@ -1255,6 +1255,21 @@ export interface EtapaCodigoLogin {
 }
 
 /** `POST /auth/convite/cnpj` — o que a Receita disse sobre o CNPJ. */
+/** `GET /auth/cadastro` — o cadastro direto (CADASTRO_ABERTO) e a vaga da semana. */
+export interface SituacaoDoCadastro {
+  aberto: boolean;
+  temVaga: boolean;
+  proximaVagaEm: string | null;
+}
+
+/** Corpo de `POST /auth/cadastro/codigo` (CodigoCadastroDto). */
+export interface DadosDoCadastro {
+  email: string;
+  nome: string;
+  nomeEmpresa: string;
+  cnpj: string;
+}
+
 export interface CnpjDoConvite {
   cnpj: string;
   razaoSocial: string;

@@ -20,6 +20,7 @@ import { env } from '../../config/env';
 import { ContextoDb, type Db } from '../../db/contexto';
 import { listaEspera } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { avisarDistribuicao } from '../email/aviso-distribuicao';
 import { EmailService } from '../email/email.service';
 import { emailDeConvite } from '../email/modelos-email';
 import type { ConvidarListaEsperaDto } from './dto/convidar-lista-espera.dto';
@@ -135,7 +136,7 @@ export class ListaEsperaService {
     const origemCadastro = dto.origem?.trim() || null;
     const telefoneE164 = normalizarTelefoneE164(dto.telefone);
 
-    await this.ctx.comEscopoSistema('lista-espera.cadastro', async (db) => {
+    const nova = await this.ctx.comEscopoSistema('lista-espera.cadastro', async (db) => {
       const [criada] = await db
         .insert(listaEspera)
         .values({ email, nome, empresa, telefoneE164, origem: origemCadastro })
@@ -160,7 +161,23 @@ export class ListaEsperaService {
         ip: origem.ip,
         userAgent: origem.userAgent,
       });
+      return Boolean(criada);
     });
+
+    // A distribuição fica sabendo de cada pedido novo (o repetido não avisa de novo).
+    if (nova) {
+      await avisarDistribuicao(this.email, this.log, {
+        assunto: `Pedido de acesso ao RegemCast: ${empresa ?? nome}`,
+        linhas: [
+          ['Nome', nome],
+          ['E-mail', email],
+          ['Empresa', empresa],
+          ['Telefone', telefoneE164],
+          ['De onde veio', origemCadastro],
+        ],
+        link: `${env.rede.appUrl.replace(/\/+$/, '')}/distribuicao`,
+      });
+    }
 
     return { mensagem: MENSAGEM_CADASTRO };
   }
@@ -435,36 +452,46 @@ export class ListaEsperaService {
    * e relógios diferentes, cada uma decidiria uma fronteira para a mesma
    * janela — e a que estivesse adiantada liberaria a 11ª vaga.
    */
-  private async janelaConvites(db: Db, excluirId?: string): Promise<Capacidade> {
-    const naJanela = sql`${listaEspera.convidadaEm} >= now() - ${JANELA}`;
-    const condicao = excluirId ? and(naJanela, ne(listaEspera.id, excluirId)) : naJanela;
-
-    const [linha] = await db
-      .select({
-        enviados: sql<number>`count(*)::int`,
-        // Sai do banco já formatado em ISO-8601 UTC, e não como timestamptz.
-        // Motivo: em expressão calculada (sem coluna por trás) o Drizzle não
-        // tem mapeador, o driver devolve o texto cru do Postgres
-        // ("2026-09-20 03:16:43.814119-03") e o que chega aqui é uma string
-        // com cara de Date. Tipar como Date e chamar `.toISOString()` nela
-        // estoura TypeError — 500 no lugar do 409 que explica a janela cheia.
-        proximaVagaIso: sql<
-          string | null
-        >`to_char((min(${listaEspera.convidadaEm}) + ${JANELA}) at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
-      })
-      .from(listaEspera)
-      .where(condicao);
-
-    const enviados7d = Number(linha?.enviados ?? 0);
-    return {
-      enviados7d,
-      teto: tetoConvitesJanela(),
-      // Nunca negativo: uma janela estourada por convite forçado mostra 0
-      // vagas, não "-2 vagas".
-      restantes: Math.max(0, tetoConvitesJanela() - enviados7d),
-      proximaVagaEm: linha?.proximaVagaIso ? new Date(linha.proximaVagaIso) : null,
-    };
+  private janelaConvites(db: Db, excluirId?: string): Promise<Capacidade> {
+    return janelaConvites(db, excluirId);
   }
+}
+
+/**
+ * Quanto ainda cabe na janela da Meta: convites emitidos (e contas do cadastro
+ * aberto, que entram aqui como convite já convertido) nos últimos 7 dias.
+ * Função da transação: quem decide pela vaga pega antes a trava
+ * `regemcast.lista_espera.convite` na MESMA transação.
+ */
+export async function janelaConvites(db: Db, excluirId?: string): Promise<Capacidade> {
+  const naJanela = sql`${listaEspera.convidadaEm} >= now() - ${JANELA}`;
+  const condicao = excluirId ? and(naJanela, ne(listaEspera.id, excluirId)) : naJanela;
+
+  const [linha] = await db
+    .select({
+      enviados: sql<number>`count(*)::int`,
+      // Sai do banco já formatado em ISO-8601 UTC, e não como timestamptz.
+      // Motivo: em expressão calculada (sem coluna por trás) o Drizzle não
+      // tem mapeador, o driver devolve o texto cru do Postgres
+      // ("2026-09-20 03:16:43.814119-03") e o que chega aqui é uma string
+      // com cara de Date. Tipar como Date e chamar `.toISOString()` nela
+      // estoura TypeError — 500 no lugar do 409 que explica a janela cheia.
+      proximaVagaIso: sql<
+        string | null
+      >`to_char((min(${listaEspera.convidadaEm}) + ${JANELA}) at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+    })
+    .from(listaEspera)
+    .where(condicao);
+
+  const enviados7d = Number(linha?.enviados ?? 0);
+  return {
+    enviados7d,
+    teto: tetoConvitesJanela(),
+    // Nunca negativo: uma janela estourada por convite forçado mostra 0
+    // vagas, não "-2 vagas".
+    restantes: Math.max(0, tetoConvitesJanela() - enviados7d),
+    proximaVagaEm: linha?.proximaVagaIso ? new Date(linha.proximaVagaIso) : null,
+  };
 }
 
 function sha256(valor: string): string {
