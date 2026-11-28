@@ -121,6 +121,37 @@ export function emailDeConvite(para: string, nome: string, link: string, expiraE
   };
 }
 
+// ------------------------------------------------- aviso à distribuição
+
+const RODAPE_DA_DISTRIBUICAO = 'Aviso da distribuição do RegemCast (AVISO_DISTRIBUICAO_EMAIL). Só a equipe da DMS recebe.';
+
+/** Pedido de acesso ou conta nova, para a distribuição acompanhar. */
+export function emailAvisoDaDistribuicao(
+  para: string,
+  assunto: string,
+  linhas: ReadonlyArray<[string, string | null | undefined]>,
+  link?: string,
+): EmailParaEnviar {
+  const uteis = linhas.filter(([, v]) => typeof v === 'string' && v.trim());
+  const texto = uteis.map(([r, v]) => `${r}: ${v}`).join('\n') + (link ? `\n\nVer no console: ${link}` : '');
+  const tabela = uteis
+    .map(
+      ([r, v]) =>
+        `<tr><td style="padding:4px 12px 4px 0;font-size:14px;color:${SUAVE};white-space:nowrap">${escapar(r)}</td><td style="padding:4px 0;font-size:14px;color:${AMEIXA};word-break:break-word">${escapar(String(v))}</td></tr>`,
+    )
+    .join('');
+  return {
+    para,
+    assunto,
+    texto,
+    html: moldura(
+      assunto,
+      `<table role="presentation" style="margin:0 0 16px;border-collapse:collapse">${tabela}</table>${link ? `<p style="margin:0 0 8px;font-size:14px"><a href="${escapar(link)}" style="color:${AMEIXA}">Ver no console da distribuição</a></p>` : ''}`,
+      RODAPE_DA_DISTRIBUICAO,
+    ),
+  };
+}
+
 // ------------------------------------------------- avisos de segurança (Hub DMS)
 
 const RODAPE_DE_SEGURANCA = 'Este aviso de segurança vai sempre ao dono da conta e não se desliga.';

@@ -481,6 +481,14 @@ export const env = {
 
   listaEspera: {
     tetoSemana: numero('TETO_CLIENTES_NOVOS_7D', 10),
+    /**
+     * Cadastro direto no site, sem convite (`/cadastro`). Nasce desligado: o dono
+     * liga no EasyPanel. O teto da semana continua valendo — sem vaga, a tela
+     * manda para a lista de espera.
+     */
+    cadastroAberto: booleana('CADASTRO_ABERTO'),
+    /** Para onde vai o aviso de pedido de acesso e de conta nova. Vazio: nenhum aviso. */
+    avisoEmail: opcional('AVISO_DISTRIBUICAO_EMAIL'),
   },
 
   storage: {

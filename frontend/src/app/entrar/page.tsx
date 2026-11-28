@@ -171,11 +171,12 @@ export default function Entrar() {
       rodape={
         <>
           Ainda não tem acesso?{' '}
+          {/* Com o cadastro direto fechado, a tela do cadastro manda para a lista de espera. */}
           <Link
-            href="/lista-espera"
+            href="/cadastro"
             className="font-medium text-acento-forte underline decoration-acento decoration-2 underline-offset-4 hover:decoration-4"
           >
-            Entre na lista de espera
+            Crie a sua conta
           </Link>
         </>
       }

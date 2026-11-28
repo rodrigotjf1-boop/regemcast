@@ -26,10 +26,12 @@ import {
   type PreviaConvite,
   type RespostaEu,
   type RespostaSessao,
+  type SituacaoDoCadastro,
 } from './auth.service';
 import { gravarCookieSessao, limparCookieSessao } from './cookie';
 import { gravarCookiePreLogin, lerCookiePreLogin, limparCookiePreLogin } from './cookie-pre-login';
 import { AceitarConviteDto, CnpjConviteDto, TokenConviteDto } from './dto/aceitar-convite.dto';
+import { CadastrarDto, CodigoCadastroDto } from './dto/cadastro.dto';
 import { LoginDto } from './dto/login.dto';
 import { EsqueciSenhaDto, RedefinirSenhaDto } from './dto/recuperar-senha.dto';
 import { CodigoSegundaEtapaDto } from './dto/segunda-etapa.dto';
@@ -204,6 +206,39 @@ export class AuthController {
   @ApiOperation({ summary: 'Cria a senha nova com o código do e-mail (derruba as sessões)' })
   redefinirSenha(@Body() dto: RedefinirSenhaDto, @Req() req: Request): Promise<{ mensagem: string }> {
     return this.auth.redefinirSenha(dto, metaDoRequest(req));
+  }
+
+  // ---------------------------------------------- cadastro direto (CADASTRO_ABERTO)
+
+  @Publico()
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  @Get('cadastro')
+  @ApiOperation({ summary: 'Se o cadastro direto está aberto e se a semana tem vaga' })
+  async situacaoCadastro(): Promise<SituacaoDoCadastro> {
+    return this.auth.situacaoCadastro();
+  }
+
+  @Publico()
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @HttpCode(HttpStatus.OK)
+  @Post('cadastro/codigo')
+  @ApiOperation({ summary: 'Confere o CNPJ e manda o código ao e-mail de quem cria a conta' })
+  async codigoCadastro(@Body() dto: CodigoCadastroDto): Promise<{ emailMascarado: string; minutos: number; razaoSocial: string }> {
+    return this.auth.enviarCodigoCadastro(dto);
+  }
+
+  @Publico()
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Post('cadastro')
+  @ApiOperation({ summary: 'Cria a conta pelo cadastro direto (já autenticado)' })
+  async cadastrar(
+    @Body() dto: CadastrarDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<RespostaSessao | RespostaSessaoApp> {
+    const { token, resposta } = await this.auth.cadastrar(dto, metaDoRequest(req));
+    gravarCookieSessao(res, token);
+    return resposta;
   }
 
   @Publico()

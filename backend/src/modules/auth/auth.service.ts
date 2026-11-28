@@ -51,7 +51,10 @@ import {
   usuario as tUsuario,
 } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
+import { avisarDistribuicao } from '../email/aviso-distribuicao';
 import { EmailService, mascararEmail } from '../email/email.service';
+import { janelaConvites } from '../lista-espera/lista-espera.service';
+import { JANELA_CONVITE_DIAS } from '../lista-espera/lista-espera.status';
 import { emailDeCodigo } from '../email/modelos-email';
 import { CnpjReceitaService } from '../seguranca/cnpj-receita.service';
 import {
@@ -60,6 +63,7 @@ import {
 } from '../seguranca/codigo-verificacao.service';
 import { gerarHashSenha } from './argon2';
 import { AceitarConviteDto, FORMATO_TOKEN_CONVITE } from './dto/aceitar-convite.dto';
+import type { CadastrarDto, CodigoCadastroDto } from './dto/cadastro.dto';
 import { LoginDto } from './dto/login.dto';
 import type { RedefinirSenhaDto } from './dto/recuperar-senha.dto';
 import { TrocarSenhaDto } from './dto/trocar-senha.dto';
@@ -80,6 +84,24 @@ const EMAIL_JA_CADASTRADO =
 const CNPJ_JA_CADASTRADO =
   'Já existe uma conta no Regemcast com este CNPJ. Peça ao dono dessa conta um acesso de operador.';
 const PLANO_CORTESIA = 'cortesia';
+/** O cadastro direto está desligado (`CADASTRO_ABERTO`): o caminho é a lista de espera. */
+const CADASTRO_FECHADO = 'O cadastro direto não está aberto agora. Peça o seu acesso pela lista de espera.';
+
+/** A semana da Meta encheu: quem chega agora vai para a lista de espera. */
+function semVaga(proximaVagaEm: Date | null): string {
+  const quando = proximaVagaEm
+    ? ` A próxima vaga abre em ${proximaVagaEm.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.`
+    : '';
+  return `As vagas de contas novas desta semana acabaram.${quando} Deixe o seu contato na lista de espera e avisamos você por e-mail.`;
+}
+
+/** O que a tela do cadastro precisa saber antes de mostrar o formulário. */
+export interface SituacaoDoCadastro {
+  aberto: boolean;
+  /** Há vaga na janela de 7 dias da Meta. Com o cadastro fechado, sempre falso. */
+  temVaga: boolean;
+  proximaVagaEm: Date | null;
+}
 /** Duração da cortesia do primeiro ciclo. */
 /**
  * Senhas erradas seguidas até travar o acesso. Mais folgado que os 5 códigos
@@ -735,7 +757,7 @@ export class AuthService {
     });
     if (resultado !== 'ok') throw new BadRequestException(MENSAGEM_CODIGO[resultado]);
 
-    return this.ctx.comEscopoSistema('auth.convite.aceitar', async (db) => {
+    const sessao: SessaoEmitida = await this.ctx.comEscopoSistema('auth.convite.aceitar', async (db) => {
       const convite = await this.buscarConvite(db, dto.token);
 
       const [jaExiste] = await db
@@ -747,66 +769,12 @@ export class AuthService {
         throw new ConflictException(EMAIL_JA_CADASTRADO);
       }
 
-      const [planoCortesia] = await db
-        .select({ id: tPlano.id })
-        .from(tPlano)
-        .where(eq(tPlano.codigo, PLANO_CORTESIA))
-        .limit(1);
-      if (!planoCortesia) {
-        // Falta de dado nosso, não erro do cliente.
-        throw new InternalServerErrorException(
-          'O plano de cortesia não está cadastrado. Avise o suporte do Regemcast.',
-        );
-      }
-
-      let contaNova: { id: string; nome: string; timezone: string; status: string } | undefined;
-      try {
-        [contaNova] = await db
-          .insert(tConta)
-          .values({
-            nome: dto.nomeEmpresa,
-            // A distribuição já aprovou quando enviou o convite; aceitar é o
-            // momento em que a conta passa a existir e a ser usada.
-            status: 'ativa',
-            planoId: planoCortesia.id,
-            aprovadaEm: sql`now()`,
-            cnpj: cnpj.cnpj,
-            cnpjRazaoSocial: cnpj.razaoSocial,
-            cnpjSituacao: cnpj.situacao,
-            cnpjConferidoEm: sql`now()`,
-          })
-          .returning({
-            id: tConta.id,
-            nome: tConta.nome,
-            timezone: tConta.timezone,
-            status: tConta.status,
-          });
-      } catch (erro) {
-        // Dois cadastros do mesmo CNPJ ao mesmo tempo: o índice único decide.
-        if (ehViolacaoDeUnicidade(erro)) throw new ConflictException(CNPJ_JA_CADASTRADO);
-        throw erro;
-      }
-      if (!contaNova) {
-        throw new InternalServerErrorException(
-          'Não conseguimos criar a sua conta agora. Tente de novo em instantes.',
-        );
-      }
-
-      const usuarioNovo = await this.criarDono(
-        db,
-        contaNova.id,
-        dto.nome,
-        convite.email,
+      const { contaNova, usuarioNovo } = await this.criarContaComDono(db, {
+        nomeEmpresa: dto.nomeEmpresa,
+        cnpj,
+        nome: dto.nome,
+        email: convite.email,
         senhaHash,
-      );
-
-      await db.insert(tAssinatura).values({
-        contaId: contaNova.id,
-        planoId: planoCortesia.id,
-        status: 'cortesia',
-        cicloInicio: sql`now()`,
-        cicloFim: sql`now() + make_interval(days => ${DIAS_CORTESIA})`,
-        gratisAte: sql`now() + make_interval(days => ${DIAS_CORTESIA})`,
       });
 
       // Reivindicação condicional: é isto que impede duas contas a partir do
@@ -860,9 +828,222 @@ export class AuthService {
         },
       };
     });
+
+    await this.avisarContaNova('pelo convite', { nome: dto.nome, email: conviteLido.email, empresa: dto.nomeEmpresa, cnpj });
+    return sessao;
+  }
+
+  // ------------------------------------------------------- cadastro aberto
+
+  /** Se o cadastro direto está aberto e se a semana ainda tem vaga. */
+  async situacaoCadastro(): Promise<SituacaoDoCadastro> {
+    if (!env.listaEspera.cadastroAberto) return { aberto: false, temVaga: false, proximaVagaEm: null };
+    const janela = await this.ctx.comEscopoSistema('auth.cadastro.situacao', (db) => janelaConvites(db));
+    return { aberto: true, temVaga: janela.restantes > 0, proximaVagaEm: janela.proximaVagaEm };
+  }
+
+  /**
+   * O primeiro passo do cadastro direto: confere o que dá para conferir sem a
+   * conta existir (cadastro aberto, vaga na semana, CNPJ ATIVO na Receita e sem
+   * conta aqui) e manda o código ao e-mail digitado. A razão social volta para a
+   * tela mostrar a empresa antes do código.
+   *
+   * O CNPJ é consultado aqui, e não numa rota à parte como no convite: sem o
+   * convite, a rota de consulta seria consulta de CNPJ grátis na nossa cota. Aqui
+   * ela vem junto do envio do código, que tem espaçamento por e-mail.
+   */
+  async enviarCodigoCadastro(
+    dto: CodigoCadastroDto,
+  ): Promise<{ emailMascarado: string; minutos: number; razaoSocial: string }> {
+    if (!env.listaEspera.cadastroAberto) throw new ForbiddenException(CADASTRO_FECHADO);
+    const janela = await this.ctx.comEscopoSistema('auth.cadastro.vaga', (db) => janelaConvites(db));
+    if (janela.restantes <= 0) throw new ConflictException(semVaga(janela.proximaVagaEm));
+
+    const cnpj = await this.cnpjReceita.exigirAtivo(dto.cnpj);
+    if (await this.cnpjJaTemConta(cnpj.cnpj)) throw new ConflictException(CNPJ_JA_CADASTRADO);
+
+    const email = dto.email.trim().toLowerCase();
+    // A mesma finalidade do convite: o código prova o e-mail de quem cria a conta,
+    // e o e-mail que sai já diz "para criar a conta no RegemCast".
+    const { codigo, minutos } = await this.codigos.emitir({ finalidade: 'convite', email });
+    await this.email.enviar(emailDeCodigo(email, 'convite', codigo, minutos));
+    return { emailMascarado: mascararEmail(email), minutos, razaoSocial: cnpj.razaoSocial };
+  }
+
+  /**
+   * O cadastro direto: a conta nasce como a do convite (cortesia, dono com o
+   * e-mail provado pelo código). A vaga é decidida DENTRO da transação, com a
+   * mesma trava da emissão de convites — duas pessoas na última vaga, ou uma
+   * delas e um convite do console, não passam as duas. A conta entra na lista de
+   * espera como convite já convertido: é assim que ela ocupa a vaga da semana e
+   * aparece no console.
+   */
+  async cadastrar(dto: CadastrarDto, meta: MetaRequisicao): Promise<SessaoEmitida> {
+    if (!env.listaEspera.cadastroAberto) throw new ForbiddenException(CADASTRO_FECHADO);
+    const senhaHash = await gerarHashSenha(dto.senha);
+    const email = dto.email.trim().toLowerCase();
+
+    // Tudo o que pode recusar SEM gastar o código vem antes dele, como no convite.
+    const cnpj = await this.cnpjReceita.exigirAtivo(dto.cnpj);
+    if (await this.cnpjJaTemConta(cnpj.cnpj)) throw new ConflictException(CNPJ_JA_CADASTRADO);
+    const resultado = await this.codigos.conferir({ finalidade: 'convite', email, codigo: dto.codigo });
+    if (resultado !== 'ok') throw new BadRequestException(MENSAGEM_CODIGO[resultado]);
+
+    const sessao = await this.ctx.comEscopoSistema('auth.cadastro.criar', async (db) => {
+      await db.execute(sql`select pg_advisory_xact_lock(hashtext('regemcast.lista_espera.convite'))`);
+      const janela = await janelaConvites(db);
+      if (janela.restantes <= 0) throw new ConflictException(semVaga(janela.proximaVagaEm));
+
+      // O e-mail já é de alguém: o código provou que é a mesma pessoa, então dá para dizer.
+      const [jaExiste] = await db.select({ id: tUsuario.id }).from(tUsuario).where(eq(tUsuario.email, email)).limit(1);
+      if (jaExiste) throw new ConflictException(EMAIL_JA_CADASTRADO);
+
+      const { contaNova, usuarioNovo } = await this.criarContaComDono(db, {
+        nomeEmpresa: dto.nomeEmpresa,
+        cnpj,
+        nome: dto.nome,
+        email,
+        senhaHash,
+      });
+
+      // Ocupa a vaga da semana e fica no console, como um convite já convertido. Quem já tinha pedido
+      // vaga na lista de espera tem o pedido fechado por esta conta.
+      const [naLista] = await db.execute<{ id: string }>(sql`
+        insert into lista_espera (email, nome, empresa, origem, status, convidada_em, convertida_em, conta_id)
+        values (${email}, ${dto.nome}, ${dto.nomeEmpresa}, 'cadastro_aberto', 'convertida', now(), now(), ${contaNova.id})
+        on conflict (email) do update
+           set status = 'convertida', conta_id = excluded.conta_id, convertida_em = now(),
+               convidada_em = coalesce(lista_espera.convidada_em, now()),
+               convite_token_hash = null, convite_expira_em = null
+         where lista_espera.status <> 'convertida'
+        returning id
+      `).then((r) => r.rows);
+      if (!naLista) throw new ConflictException(EMAIL_JA_CADASTRADO);
+
+      await this.auditoria.registrar({
+        contaId: contaNova.id,
+        atorTipo: 'usuario',
+        atorUsuarioId: usuarioNovo.id,
+        acao: 'conta.criada',
+        entidade: 'conta',
+        entidadeId: contaNova.id,
+        detalhe: {
+          email,
+          origem: 'cadastro_aberto',
+          listaEsperaId: naLista.id,
+          cnpj: cnpj.cnpj,
+          razaoSocial: cnpj.razaoSocial,
+          plano: PLANO_CORTESIA,
+          diasDeCortesia: DIAS_CORTESIA,
+          vagasNaSemana: { usadas: janela.enviados7d + 1, teto: janela.teto, dias: JANELA_CONVITE_DIAS },
+        },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+
+      const { token, expiraEm } = await this.assinarToken(usuarioNovo.id, contaNova.id, usuarioNovo.tokenVersao);
+      return {
+        token,
+        resposta: {
+          expiraEm,
+          usuario: { id: usuarioNovo.id, nome: usuarioNovo.nome, email: usuarioNovo.email, papel: 'dono' as const },
+          conta: contaSessao(contaNova),
+        },
+      };
+    });
+
+    await this.avisarContaNova('pelo cadastro direto no site', { nome: dto.nome, email, empresa: dto.nomeEmpresa, cnpj });
+    return sessao;
   }
 
   // ------------------------------------------------------------------ apoio
+
+  /** A distribuição fica sabendo de cada conta nova, venha do convite ou do cadastro direto. */
+  private async avisarContaNova(
+    como: string,
+    d: { nome: string; email: string; empresa: string; cnpj: { cnpj: string; razaoSocial: string } },
+  ): Promise<void> {
+    await avisarDistribuicao(this.email, this.log, {
+      assunto: `Conta nova no RegemCast: ${d.empresa}`,
+      linhas: [
+        ['Como entrou', como],
+        ['Empresa', d.empresa],
+        ['Razão social', d.cnpj.razaoSocial],
+        ['CNPJ', d.cnpj.cnpj],
+        ['Dono', d.nome],
+        ['E-mail', d.email],
+      ],
+      link: `${env.rede.appUrl.replace(/\/+$/, '')}/distribuicao`,
+    });
+  }
+
+  /**
+   * A conta nova com o dono: o plano de cortesia, a conta com o CNPJ conferido,
+   * o dono com o e-mail provado e a assinatura de cortesia. Um lugar só para o
+   * convite e para o cadastro direto.
+   */
+  private async criarContaComDono(
+    db: Db,
+    d: { nomeEmpresa: string; cnpj: { cnpj: string; razaoSocial: string; situacao: string }; nome: string; email: string; senhaHash: string },
+  ) {
+    const [planoCortesia] = await db
+      .select({ id: tPlano.id })
+      .from(tPlano)
+      .where(eq(tPlano.codigo, PLANO_CORTESIA))
+      .limit(1);
+    if (!planoCortesia) {
+      // Falta de dado nosso, não erro do cliente.
+      throw new InternalServerErrorException(
+        'O plano de cortesia não está cadastrado. Avise o suporte do Regemcast.',
+      );
+    }
+
+    let contaNova: { id: string; nome: string; timezone: string; status: string } | undefined;
+    try {
+      [contaNova] = await db
+        .insert(tConta)
+        .values({
+          nome: d.nomeEmpresa,
+          // Convite (a distribuição aprovou ao enviar) ou cadastro direto (a distribuição abriu o cadastro):
+          // criar é o momento em que a conta passa a existir e a ser usada.
+          status: 'ativa',
+          planoId: planoCortesia.id,
+          aprovadaEm: sql`now()`,
+          cnpj: d.cnpj.cnpj,
+          cnpjRazaoSocial: d.cnpj.razaoSocial,
+          cnpjSituacao: d.cnpj.situacao,
+          cnpjConferidoEm: sql`now()`,
+        })
+        .returning({
+          id: tConta.id,
+          nome: tConta.nome,
+          timezone: tConta.timezone,
+          status: tConta.status,
+        });
+    } catch (erro) {
+      // Dois cadastros do mesmo CNPJ ao mesmo tempo: o índice único decide.
+      if (ehViolacaoDeUnicidade(erro)) throw new ConflictException(CNPJ_JA_CADASTRADO);
+      throw erro;
+    }
+    if (!contaNova) {
+      throw new InternalServerErrorException(
+        'Não conseguimos criar a sua conta agora. Tente de novo em instantes.',
+      );
+    }
+
+    const usuarioNovo = await this.criarDono(db, contaNova.id, d.nome, d.email, d.senhaHash);
+
+    await db.insert(tAssinatura).values({
+      contaId: contaNova.id,
+      planoId: planoCortesia.id,
+      status: 'cortesia',
+      cicloInicio: sql`now()`,
+      cicloFim: sql`now() + make_interval(days => ${DIAS_CORTESIA})`,
+      gratisAte: sql`now() + make_interval(days => ${DIAS_CORTESIA})`,
+    });
+
+    return { contaNova, usuarioNovo };
+  }
 
   private async cnpjJaTemConta(cnpj: string): Promise<boolean> {
     return this.ctx.comEscopoSistema('auth.convite.cnpj_repetido', async (db) => {
