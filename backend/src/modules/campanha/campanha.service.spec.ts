@@ -22,7 +22,7 @@ import {
   erroDoDestinatario,
   esperaDaNovaTentativa,
 } from './campanha.service';
-import { exigenciasDoEnvio } from '../meta/envio.regras';
+import { amostrasDoModelo, exigenciasDoEnvio } from '../meta/envio.regras';
 import { ErroGraph } from '../meta/graph.service';
 import { ACAO_SEM_NOVA_TENTATIVA, erroSemCodigo, traduzirErroMeta } from '../meta/erros-meta';
 
@@ -114,6 +114,9 @@ function montar() {
   const midias = {
     disponivelParaEnvio: jest.fn().mockResolvedValue(true),
     paraEnvio: jest.fn().mockResolvedValue({ id: 'MEDIA-1', nomeArquivo: 'promo.jpg' }),
+    // O arquivo de exemplo puxado da Meta, e o tipo do que a pessoa escolheu.
+    puxarDaMeta: jest.fn().mockResolvedValue('midia:puxada'),
+    formatosDe: jest.fn((_conta: string, ids: string[]) => Promise.resolve(new Map(ids.map((id) => [id, 'IMAGE'])))),
   };
 
   const ctx = {
@@ -1420,7 +1423,11 @@ describe('rodada do worker', () => {
  */
 describe('criar — o que o modelo exige no envio', () => {
   const pedido = { nome: 'Promo', modeloNome: 'promo', modeloIdioma: 'pt_BR', destinatarios: [{ telefone: '5521999998888' }] };
-  const naMeta = (componentes: unknown[]) => ({ ...MODELO_PROMO, exige: exigenciasDoEnvio(componentes) });
+  const naMeta = (componentes: unknown[]) => ({
+    ...MODELO_PROMO,
+    exige: exigenciasDoEnvio(componentes),
+    amostra: amostrasDoModelo(componentes),
+  });
   const IMAGEM = [{ type: 'HEADER', format: 'IMAGE' }, { type: 'BODY', text: 'Olha!' }];
   const criarCom = async (m: ReturnType<typeof montar>, extra: Record<string, unknown> = {}) => {
     m.db.insert.mockReturnValueOnce(consulta([{ id: CAMPANHA }], m.diario, 'insert'));
@@ -1448,16 +1455,152 @@ describe('criar — o que o modelo exige no envio', () => {
     expect(gravada(m)?.envio).toEqual({ cabecalho: { tipo: 'image', midia: 'midia:aaa' } });
   });
 
-  it('modelo com imagem criado direto na Meta: não temos o arquivo, e a recusa diz isso', async () => {
-    const m = montar();
-    m.meta.modelos.mockResolvedValue([naMeta(IMAGEM)]);
-    local(m, null);
+  describe('modelo que já existia na conta da Meta (ERR-061)', () => {
+    const ENDERECO = 'https://scontent.whatsapp.net/v/t61.0-34/exemplo.jpg?oh=00&oe=00';
+    const COM_AMOSTRA = [{ type: 'HEADER', format: 'IMAGE', example: { header_handle: [ENDERECO] } }, { type: 'BODY', text: 'Olha!' }];
+    const ESCOLHIDA = 'midia:55555555-5555-4555-8555-555555555555';
 
-    const erro = await criarCom(m).catch((e: unknown) => e);
+    it('a imagem do topo é puxada da Meta e a campanha é montada', async () => {
+      const m = montar();
+      m.meta.modelos.mockResolvedValue([naMeta(COM_AMOSTRA)]);
+      local(m, null);
 
-    expect(erro).toBeInstanceOf(BadRequestException);
-    expect((erro as BadRequestException).message).toContain('não foi criado pelo Regemcast');
-    expect(m.db.insert).not.toHaveBeenCalled();
+      await criarCom(m);
+
+      expect(m.midias.puxarDaMeta).toHaveBeenCalledWith(CONTA, ENDERECO, 'image', 'promo');
+      expect(gravada(m)?.envio).toEqual({ cabecalho: { tipo: 'image', midia: 'midia:puxada' } });
+    });
+
+    it('a Meta não entregou o arquivo: a recusa manda escolher nesta campanha, e nada é gravado', async () => {
+      for (const preparar of [
+        (m: ReturnType<typeof montar>) => m.meta.modelos.mockResolvedValue([naMeta(IMAGEM)]),
+        (m: ReturnType<typeof montar>) => {
+          m.meta.modelos.mockResolvedValue([naMeta(COM_AMOSTRA)]);
+          m.midias.puxarDaMeta.mockResolvedValue(null);
+        },
+      ]) {
+        const m = montar();
+        preparar(m);
+        local(m, null);
+        const erro = await criarCom(m).catch((e: unknown) => e);
+        expect(erro).toBeInstanceOf(BadRequestException);
+        expect((erro as BadRequestException).message).toContain('Escolha o arquivo nesta campanha');
+        expect(m.db.insert).not.toHaveBeenCalled();
+      }
+    });
+
+    it('o arquivo escolhido na campanha vence o da Meta e o do Regemcast, e nada é baixado', async () => {
+      const m = montar();
+      m.meta.modelos.mockResolvedValue([naMeta(COM_AMOSTRA)]);
+      local(m, { cabecalhoMidia: 'midia:aaa' });
+
+      await criarCom(m, { midiaCabecalho: ESCOLHIDA });
+
+      expect(m.midias.puxarDaMeta).not.toHaveBeenCalled();
+      expect(gravada(m)?.envio).toEqual({ cabecalho: { tipo: 'image', midia: ESCOLHIDA, escolhida: true } });
+    });
+
+    it('arquivo escolhido de outro tipo (ou que sumiu) é recusado antes de gravar', async () => {
+      const tipo = montar();
+      tipo.meta.modelos.mockResolvedValue([naMeta(COM_AMOSTRA)]);
+      tipo.midias.formatosDe.mockResolvedValue(new Map([[ESCOLHIDA.slice(6), 'VIDEO']]));
+      local(tipo, null);
+      const erro = await criarCom(tipo, { midiaCabecalho: ESCOLHIDA }).catch((e: unknown) => e);
+      expect((erro as BadRequestException).message).toContain('de outro tipo');
+      expect(tipo.db.insert).not.toHaveBeenCalled();
+
+      const sumiu = montar();
+      sumiu.meta.modelos.mockResolvedValue([naMeta(COM_AMOSTRA)]);
+      sumiu.midias.disponivelParaEnvio.mockResolvedValue(false);
+      local(sumiu, null);
+      await expect(criarCom(sumiu, { midiaCabecalho: ESCOLHIDA })).rejects.toThrow('não está mais disponível');
+    });
+
+    it('arquivo escolhido num modelo sem mídia no topo é ignorado', async () => {
+      const m = montar();
+      await criarCom(m, { midiaCabecalho: ESCOLHIDA });
+      expect(gravada(m)?.envio).toBeNull();
+    });
+
+    it('o arquivo do Regemcast sumiu, mas a Meta tem o exemplo: usa o da Meta', async () => {
+      const m = montar();
+      m.meta.modelos.mockResolvedValue([naMeta(COM_AMOSTRA)]);
+      local(m, { cabecalhoMidia: 'midia:aaa' });
+      m.midias.disponivelParaEnvio.mockResolvedValue(false);
+
+      await criarCom(m);
+
+      expect(gravada(m)?.envio).toEqual({ cabecalho: { tipo: 'image', midia: 'midia:puxada' } });
+    });
+
+    it('cupom: o código de EXEMPLO da Meta nunca é usado sozinho; o digitado vale', async () => {
+      const CUPOM = [{ type: 'BUTTONS', buttons: [{ type: 'COPY_CODE', example: '250FF' }] }];
+      const sem = montar();
+      sem.meta.modelos.mockResolvedValue([naMeta(CUPOM)]);
+      local(sem, null);
+      const erro = await criarCom(sem).catch((e: unknown) => e);
+      expect((erro as BadRequestException).message).toContain('Informe o código do cupom');
+      expect(sem.db.insert).not.toHaveBeenCalled();
+
+      const com = montar();
+      com.meta.modelos.mockResolvedValue([naMeta(CUPOM)]);
+      local(com, null);
+      await criarCom(com, { cupomCodigo: ' BLACK10 ' });
+      expect(gravada(com)?.envio).toEqual({ cupom: { indice: 0, codigo: 'BLACK10', escolhido: true } });
+    });
+
+    it('carrossel: o arquivo de cada cartão vem da Meta, na ordem; faltando um, diz qual', async () => {
+      const cartao = (handle?: string) => ({
+        components: [{ type: 'HEADER', format: 'IMAGE', ...(handle ? { example: { header_handle: [handle] } } : {}) }, { type: 'BODY', text: 'X' }],
+      });
+      const m = montar();
+      m.meta.modelos.mockResolvedValue([naMeta([{ type: 'CAROUSEL', cards: [cartao(ENDERECO), cartao(ENDERECO + '2')] }])]);
+      m.midias.puxarDaMeta.mockResolvedValueOnce('midia:c0').mockResolvedValueOnce('midia:c1');
+      local(m, null);
+      await criarCom(m);
+      expect(gravada(m)?.envio).toEqual({
+        cartoes: [
+          { tipo: 'image', midia: 'midia:c0', respostas: [] },
+          { tipo: 'image', midia: 'midia:c1', respostas: [] },
+        ],
+      });
+
+      const falta = montar();
+      falta.meta.modelos.mockResolvedValue([naMeta([{ type: 'CAROUSEL', cards: [cartao(ENDERECO), cartao()] }])]);
+      local(falta, null);
+      await expect(criarCom(falta)).rejects.toThrow('cartão 2');
+    });
+
+    describe('editar o rascunho', () => {
+      const comRascunho = (m: ReturnType<typeof montar>, envio: unknown) =>
+        m.db.select.mockReturnValueOnce(m.consulta([{ ...CAMPANHA_RASCUNHO, variaveisLista: [], envio }]));
+      const gravado = (m: ReturnType<typeof montar>) => m.diario.find((e) => e.tipo === 'update')?.valores;
+      const TINHA = { cabecalho: { tipo: 'image', midia: ESCOLHIDA, escolhida: true } };
+
+      it('pedido que não fala do arquivo (o app) mantém o escolhido', async () => {
+        const m = montar();
+        comRascunho(m, TINHA);
+        m.meta.modelos.mockResolvedValue([naMeta(COM_AMOSTRA)]);
+        await m.service.editar(CONTA, USUARIO, CAMPANHA, { modeloId: '1', modeloNome: 'promo', modeloIdioma: 'pt_BR' }).catch(() => undefined);
+        expect(gravado(m)?.envio).toEqual(TINHA);
+      });
+
+      it('nulo volta para o do modelo', async () => {
+        const m = montar();
+        comRascunho(m, TINHA);
+        m.meta.modelos.mockResolvedValue([naMeta(COM_AMOSTRA)]);
+        await m.service.editar(CONTA, USUARIO, CAMPANHA, { midiaCabecalho: null }).catch(() => undefined);
+        expect(gravado(m)?.envio).toEqual({ cabecalho: { tipo: 'image', midia: 'midia:puxada' } });
+      });
+
+      it('trocou o modelo: o arquivo escolhido para o outro não vale', async () => {
+        const m = montar();
+        comRascunho(m, TINHA);
+        m.meta.modelos.mockResolvedValue([{ ...naMeta(COM_AMOSTRA), id: '2', nome: 'outro' }]);
+        await m.service.editar(CONTA, USUARIO, CAMPANHA, { modeloId: '2', modeloNome: 'outro', modeloIdioma: 'pt_BR' }).catch(() => undefined);
+        expect(gravado(m)?.envio).toEqual({ cabecalho: { tipo: 'image', midia: 'midia:puxada' } });
+      });
+    });
   });
 
   it('o arquivo do modelo não está mais guardado: recusa mandando enviar de novo', async () => {
@@ -1468,7 +1611,7 @@ describe('criar — o que o modelo exige no envio', () => {
 
     const erro = await criarCom(m).catch((e: unknown) => e);
 
-    expect((erro as BadRequestException).message).toContain('não está mais disponível');
+    expect((erro as BadRequestException).message).toContain('Escolha o arquivo nesta campanha');
     expect(m.db.insert).not.toHaveBeenCalled();
   });
 

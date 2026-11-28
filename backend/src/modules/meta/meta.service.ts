@@ -22,16 +22,16 @@
  */
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 import { env } from '../../config/env';
 import { ContextoDb } from '../../db/contexto';
-import { conta, waConta, waNumero } from '../../db/schema';
+import { conta, modelo as modeloLocal, waConta, waNumero } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { DECLARACAO_INTEGRACAO } from './agenda.regras';
 import { AgendaService } from './agenda.service';
 import { cifrarToken, decifrarToken } from './cripto';
-import { exigenciasDoEnvio, type ExigenciasDoEnvio } from './envio.regras';
+import { amostrasDoModelo, exigenciasDoEnvio, type AmostrasDoModelo, type ExigenciasDoEnvio } from './envio.regras';
 import { linkDoPagamentoNaMeta } from './pagamento';
 import { ErroGraph, GraphService, type ModeloBruto } from './graph.service';
 import { limiteInformado, type LimiteDaMeta } from './limite.regras';
@@ -137,6 +137,12 @@ export interface ModeloDeMensagem {
    */
   exige: ExigenciasDoEnvio;
   /**
+   * Os exemplos que a Meta guarda do modelo (arquivo do cabeçalho e dos
+   * cartões, código do cupom). É daqui que sai o que enviar quando o modelo já
+   * existia na conta e não foi criado no Regemcast.
+   */
+  amostra: AmostrasDoModelo;
+  /**
    * A qualidade que a Meta atribui ao modelo pelo que os destinatários fazem
    * com ele: `verde`, `amarela`, `vermelha` ou `desconhecida` (modelo novo, ou
    * a Meta não informou).
@@ -148,6 +154,15 @@ export interface ModeloDeMensagem {
   categoriaAnterior: string | null;
   /** O que pede atenção neste modelo, em frases prontas (`modelo-sinais.ts`). */
   alertas: AlertaDoModelo[];
+}
+
+/**
+ * O modelo como a TELA o recebe: o da Meta mais o que o Regemcast guarda dele.
+ * `noRegemcast` nulo = o modelo já existia na conta (ou nasceu em outro
+ * sistema): dá para disparar do mesmo jeito, com o arquivo puxado da Meta.
+ */
+export interface ModeloParaTela extends ModeloDeMensagem {
+  noRegemcast: { cabecalhoMidia: string | null; cupom: string | null } | null;
 }
 
 /** O único status com que a Meta deixa um modelo ser disparado. */
@@ -207,6 +222,7 @@ function traduzirModelo(m: ModeloBruto): ModeloDeMensagem {
     variaveis: maiorIndiceDeVariavel(texto),
     botoes: rotulosDosBotoes(botoes?.buttons),
     exige: exigenciasDoEnvio(componentes),
+    amostra: amostrasDoModelo(componentes),
     ...sinaisDoModelo(m),
   };
 }
@@ -1015,6 +1031,40 @@ export class MetaService {
       }
       throw erro;
     }
+  }
+
+  /**
+   * A lista da tela: cada modelo da Meta com o que o Regemcast guarda dele.
+   * Casa como a campanha casa (`modeloDoRegemcast`): pelo id da Meta, senão por
+   * nome e idioma. Uma consulta só, para a lista inteira.
+   */
+  async modelosParaTela(contaId: string): Promise<ModeloParaTela[]> {
+    const modelos = await this.modelos(contaId);
+    if (!modelos.length) return [];
+    const locais = await this.ctx.db
+      .select({
+        metaTemplateId: modeloLocal.metaTemplateId,
+        nome: modeloLocal.nome,
+        idioma: modeloLocal.idioma,
+        cabecalhoMidia: modeloLocal.cabecalhoMidia,
+        botoes: modeloLocal.botoes,
+      })
+      .from(modeloLocal)
+      .where(and(eq(modeloLocal.contaId, contaId), inArray(modeloLocal.nome, [...new Set(modelos.map((m) => m.nome))])));
+
+    return modelos.map((m) => {
+      const local =
+        locais.find((l) => l.metaTemplateId === m.id) ?? locais.find((l) => l.nome === m.nome && l.idioma === m.idioma);
+      if (!local) return { ...m, noRegemcast: null };
+      const botoes = Array.isArray(local.botoes) ? (local.botoes as Array<{ tipo?: string; texto?: string }>) : [];
+      return {
+        ...m,
+        noRegemcast: {
+          cabecalhoMidia: (local.cabecalhoMidia ?? '').trim() || null,
+          cupom: (botoes.find((b) => b?.tipo === 'COPY_CODE')?.texto ?? '').trim() || null,
+        },
+      };
+    });
   }
 
   /**

@@ -389,6 +389,10 @@ export interface ResumoCampanha {
   custo?: CustoNaMeta | null;
   /** De onde sai a variável do título do modelo; nulo quando o modelo não tem. */
   variavelCabecalho?: { origem: VariavelDeLista['origem']; valor: string } | null;
+  /** O arquivo do topo escolhido nesta campanha (`midia:<id>`); nulo = o do modelo. */
+  midiaCabecalho?: string | null;
+  /** O código do cupom digitado nesta campanha; nulo = o do modelo. */
+  cupomCodigo?: string | null;
   criadoEm: string;
   iniciadaEm: string | null;
   concluidaEm: string | null;
@@ -515,6 +519,10 @@ export interface NovaCampanha {
   variaveisLista?: VariavelDeLista[];
   /** A variável do título, quando o modelo tem uma. */
   variavelCabecalho?: VariavelDeLista;
+  /** O arquivo do topo desta campanha (`midia:<id>`); nulo = o do modelo. */
+  midiaCabecalho?: string | null;
+  /** O código do botão de copiar desta campanha; nulo = o do modelo. */
+  cupomCodigo?: string | null;
   /** 0 = domingo … 6 = sábado. Vazio = qualquer dia. */
   janelaDias?: number[];
   /** HH:MM, no fuso da conta. */
@@ -563,6 +571,10 @@ export interface ModeloDeMensagem {
     /** O que o disparo ainda não sabe mandar; vazio = sabe tudo. */
     semSuporte: string[];
   };
+  /** Os exemplos que a Meta guarda: o endereço do arquivo do topo e dos cartões, e o código do cupom. */
+  amostra?: { cabecalho: string | null; cupom: string | null; cartoes: Array<string | null> };
+  /** O que o Regemcast guarda do modelo. Nulo = ele já existia na conta da Meta; dá para disparar do mesmo jeito. */
+  noRegemcast?: { cabecalhoMidia: string | null; cupom: string | null } | null;
   /**
    * A qualidade que a Meta atribui ao modelo pelo que os destinatários fazem com
    * ele. `desconhecida` = modelo novo, ou a Meta não informou.

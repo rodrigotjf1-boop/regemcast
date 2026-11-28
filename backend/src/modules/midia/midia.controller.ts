@@ -13,14 +13,16 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Req,
   Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiTags } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 
+import { enviarBytes } from '../../common/arquivo-para-o-site';
 import type { UsuarioAutenticado } from '../../common/auth.guard';
 import { UsuarioAtual } from '../../common/usuario-atual.decorator';
 import { MidiaService, type ArquivoRecebido } from './midia.service';
@@ -54,6 +56,7 @@ export class MidiaController {
   async ler(
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
     @Res() res: Response,
   ) {
     const { conteudo, tipoMime } = await this.servico.ler(usuario.contaId, id);
@@ -62,6 +65,7 @@ export class MidiaController {
     // Impede o navegador de "adivinhar" um tipo diferente do declarado — sem
     // isto, um arquivo malicioso podia ser interpretado como HTML.
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.send(conteudo);
+    // Em pedaços quando o navegador pede: o vídeo da prévia no iPhone depende disso.
+    enviarBytes(req, res, conteudo);
   }
 }

@@ -3,9 +3,9 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
-import helmet from 'helmet';
 
 import { AppModule } from './app.module';
+import { cabecalhosDeSeguranca } from './common/arquivo-para-o-site';
 import { ErroFilter } from './common/erro.filter';
 import { ROTAS_FORA_DO_PREFIXO } from './modules/integracao/ligacao.regras';
 import { TelemetriaService } from './modules/telemetria/telemetria.service';
@@ -39,7 +39,8 @@ async function bootstrap() {
   // Os metadados do recurso da porta MCP (RFC 9728) ficam na raiz do domínio, onde o cliente MCP procura; o manifesto da
   // porta (Padrão DMS §13) também.
   app.setGlobalPrefix('api/v1', { exclude: ROTAS_FORA_DO_PREFIXO });
-  app.use(helmet());
+  // helmet + a exceção das rotas de arquivo, que o site mostra em <img> e <video> (ERR-060).
+  cabecalhosDeSeguranca(app);
   app.use(cookieParser());
   app.set('trust proxy', env.rede.trustProxy);
 
