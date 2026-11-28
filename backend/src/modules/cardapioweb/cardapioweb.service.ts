@@ -57,6 +57,8 @@ export interface SituacaoCardapioWeb {
     totalPaginas: number | null;
     lidos: number;
     novos: number;
+    /** Entraram DEPOIS da importação (pelos pedidos e pela leitura das 4h) e ainda podem receber. */
+    novosDepois: number;
     bloqueados: number;
     invalidos: number;
     iniciadaEm: Date | null;
@@ -159,6 +161,16 @@ export class CardapiowebService {
              and opt_out = false and sem_whatsapp_em is null
         `)
       ).rows as { com_cashback: number; vencendo: number; total: string | number }[];
+      // Quem entrou na base depois da importação (pelos pedidos e pela leitura das 4h) e ainda pode receber.
+      const [depois] = l?.importacaoId && l.sincConcluidaEm
+        ? ((
+            await db.execute(sql`
+              select count(*)::int as n from contato
+               where conta_id = ${contaId} and importacao_id = ${l.importacaoId}
+                 and criado_em > ${l.sincConcluidaEm} and opt_out = false
+            `)
+          ).rows as { n: number }[])
+        : [{ n: 0 }];
       const status = (l?.pedidosStatus ?? 'parado') as SituacaoCardapioWeb['pedidos']['status'];
       return {
         conectado: Boolean(l?.credencialCifrada),
@@ -170,6 +182,7 @@ export class CardapiowebService {
           totalPaginas: l?.sincTotalPaginas ?? null,
           lidos: l?.sincLidos ?? 0,
           novos: l?.sincNovos ?? 0,
+          novosDepois: Number(depois?.n ?? 0),
           bloqueados: l?.sincBloqueados ?? 0,
           invalidos: l?.sincInvalidos ?? 0,
           iniciadaEm: l?.sincIniciadaEm ?? null,

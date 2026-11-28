@@ -785,7 +785,8 @@ export class ContatoService {
    * Apaga a linha inteira, inclusive o número.
    *
    * ATENÇÃO, e a tela diz isso: sem o número marcado, nada impede que a mesma
-   * pessoa volte numa importação futura e receba campanha de novo. Existe para
+   * pessoa volte sozinha (a integração com o Cardápio Web ou o Regem traz os
+   * clientes da loja todo dia) ou numa importação, e receba campanha de novo. Existe para
    * o pedido de exclusão total; o caminho recomendado é `anonimizar`.
    */
   async apagar(contaId: string, usuarioId: string, contatoId: string) {

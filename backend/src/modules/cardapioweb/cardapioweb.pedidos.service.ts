@@ -49,8 +49,8 @@ import {
   type PedidoDetalhe,
   type PedidoResumo,
 } from './cardapioweb.pedidos.regras';
-import { cadastrosDaPagina, decidir, saldosDaPagina, type ClienteCardapioWeb } from './cardapioweb.regras';
-import { bloquearClientes, gravarCadastros, gravarSaldos } from './cardapioweb.saldos';
+import { cadastrosDaPagina, saldosDaPagina, separarPagina, type ClienteCardapioWeb } from './cardapioweb.regras';
+import { acrescentarClientes, bloquearClientes, gravarCadastros, gravarSaldos } from './cardapioweb.saldos';
 
 const PAUSA_ENTRE_PEDIDOS_MS = 650;
 /** Entre dois passos da mesma loja: a consulta de histórico é 5 por minuto. */
@@ -425,34 +425,8 @@ export class PedidosCardapiowebService {
  */
 async function gravarClientesNovos(db: Db, contaId: string, l: Linha, clientes: ClienteCardapioWeb[]): Promise<void> {
   const agora = new Date();
-  const hoje = agora.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-  const loja = l.lojaNome ?? 'loja';
-  const decisoes = clientes.map(decidir);
-  const liberados = decisoes.filter((d): d is Extract<ReturnType<typeof decidir>, { tipo: 'contato' }> => d.tipo === 'contato');
-  const bloqueados = decisoes.filter((d): d is Extract<ReturnType<typeof decidir>, { tipo: 'bloqueado' }> => d.tipo === 'bloqueado');
-
-  if (liberados.length) {
-    await db.execute(sql`
-      insert into contato (conta_id, telefone_e164, nome, email, consentimento_origem, consentimento_em, consentimento_evidencia, importacao_id)
-      values ${sql.join(
-        liberados.map(
-          (c) => sql`(${contaId}, ${c.telefone}, ${c.nome}, ${c.email}, 'api', ${agora},
-                      ${`Cliente da loja "${loja}" no Cardápio Web, com WhatsApp liberado lá. Encontrado pela sincronização de pedidos em ${hoje}, com a declaração de consentimento do dono da conta.`},
-                      ${l.importacaoId})`,
-        ),
-        sql`, `,
-      )}
-      on conflict (conta_id, telefone_e164) do nothing
-    `);
-    if (l.listaId) {
-      await db.execute(sql`
-        insert into contato_lista_item (conta_id, lista_id, contato_id)
-        select conta_id, ${l.listaId}, id from contato
-         where conta_id = ${contaId} and opt_out = false
-           and telefone_e164 in (${sql.join(liberados.map((c) => sql`${c.telefone}`), sql`, `)})
-        on conflict do nothing
-      `);
-    }
-  }
+  // O mesmo número em dois cadastros: se um deles desligou o WhatsApp, vale a saída (como na importação).
+  const { contatos, bloqueados } = separarPagina(clientes);
+  await acrescentarClientes(db, contaId, l, contatos, 'Encontrado pela sincronização de pedidos', agora);
   await bloquearClientes(db, contaId, bloqueados, l.importacaoId, agora);
 }

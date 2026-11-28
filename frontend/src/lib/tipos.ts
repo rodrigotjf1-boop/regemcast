@@ -1343,6 +1343,8 @@ export interface SituacaoCardapioWeb {
     totalPaginas: number | null;
     lidos: number;
     novos: number;
+    /** Entraram depois da importação (pelos pedidos e pela leitura das 4h). Ausente numa API anterior. */
+    novosDepois?: number;
     bloqueados: number;
     invalidos: number;
     iniciadaEm: string | null;
