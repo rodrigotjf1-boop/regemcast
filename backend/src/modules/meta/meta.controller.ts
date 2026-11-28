@@ -57,7 +57,7 @@ export class MetaController {
    */
   @Get('modelos')
   modelos(@UsuarioAtual() usuario: UsuarioAutenticado) {
-    return this.servico.modelos(usuario.contaId);
+    return this.servico.modelosParaTela(usuario.contaId);
   }
 
   /**

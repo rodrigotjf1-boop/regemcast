@@ -14,13 +14,15 @@
  * Nos dois casos quem sobe para a Meta somos nós, e o que volta é um handle.
  */
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+
 import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 
 import { baixarPublico, DownloadFalhou, EnderecoRecusado, type ArquivoBaixado } from '../../common/baixar-publico';
 import { ContextoDb } from '../../db/contexto';
 import { midia, midiaEnvio } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import type { MidiaNaMeta } from '../meta/envio.regras';
+import type { MidiaNaMeta, TipoDeMidia } from '../meta/envio.regras';
 import { GraphService } from '../meta/graph.service';
 
 /**
@@ -56,6 +58,15 @@ const VALIDADE_DO_ENVIO_DIAS = 25;
  * chama (o disparo) pausa a campanha e aponta o modelo.
  */
 export class MidiaIndisponivel extends Error {}
+
+/** A extensão do nome que damos ao arquivo puxado da Meta. */
+const EXTENSAO: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'video/mp4': 'mp4',
+  'video/3gpp': '3gp',
+  'application/pdf': 'pdf',
+};
 
 /** O arquivo como chega do upload. */
 export interface ArquivoRecebido {
@@ -260,6 +271,84 @@ export class MidiaService {
         .limit(1),
     );
     return achada?.temBytes === true;
+  }
+
+  /**
+   * Puxa da Meta o arquivo de exemplo de um modelo que já existia na conta e o
+   * guarda como mídia da conta, pronta para envio. Devolve a referência
+   * (`midia:<uuid>`), ou `null` quando não deu: endereço vencido, tipo que a Meta
+   * não aceita no envio, arquivo grande demais. Quem chama decide o que dizer.
+   *
+   * O endereço vem da própria Meta e mesmo assim passa pelo `baixarPublico`:
+   * https, IP público, tamanho cortado. O tipo é o dos BYTES.
+   *
+   * O mesmo arquivo não é guardado duas vezes: a segunda campanha com o modelo
+   * acha o que já está aqui (e aproveita o id de envio já obtido da Meta). A
+   * comparação é pelo conteúdo, então modelo editado lá traz o arquivo novo.
+   */
+  async puxarDaMeta(contaId: string, endereco: string, formato: TipoDeMidia, nome: string): Promise<string | null> {
+    let baixado: ArquivoBaixado;
+    try {
+      baixado = await baixarPublico(endereco, { limiteBytes: TETO_ENDERECO });
+    } catch (erro) {
+      if (!(erro instanceof EnderecoRecusado) && !(erro instanceof DownloadFalhou)) throw erro;
+      // Sem o endereço no log: ele é assinado e abre o arquivo do cliente.
+      this.log.warn(`Arquivo de exemplo do modelo "${nome}" não veio da Meta: ${erro.message}`);
+      return null;
+    }
+
+    const { conteudo } = baixado;
+    const tipoMime = Object.keys(TIPOS_ACEITOS).find(
+      (tipo) => TIPOS_ACEITOS[tipo]!.formato === formato.toUpperCase() && this.bytesBatemComTipo(conteudo, tipo),
+    );
+    if (!tipoMime || conteudo.length > TIPOS_ACEITOS[tipoMime]!.maxBytes) {
+      this.log.warn(`Arquivo de exemplo do modelo "${nome}" não serve para envio (${baixado.tipoMime}, ${conteudo.length} bytes).`);
+      return null;
+    }
+
+    const impressao = createHash('sha256').update(conteudo).digest('hex');
+    const id = await this.ctx.comConta(contaId, async (db) => {
+      // Duas campanhas montadas ao mesmo tempo com o mesmo modelo: a segunda espera e acha o arquivo da primeira.
+      await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`midia-da-meta:${contaId}:${impressao}`}, 0))`);
+      const [igual] = await db
+        .select({ id: midia.id })
+        .from(midia)
+        .where(
+          and(
+            eq(midia.contaId, contaId),
+            eq(midia.tipoMime, tipoMime),
+            // O tamanho primeiro, de verdade (o `case` garante a ordem): só se calcula a impressão de quem empata.
+            sql`case when ${midia.tamanhoBytes} = ${conteudo.length} and ${midia.conteudo} is not null
+                     then encode(sha256(${midia.conteudo}), 'hex') = ${impressao} else false end`,
+          ),
+        )
+        .limit(1);
+      if (igual) return igual.id;
+
+      const [criada] = await db
+        .insert(midia)
+        .values({
+          contaId,
+          nomeArquivo: `${nome}.${EXTENSAO[tipoMime]}`.slice(0, 255),
+          tipoMime,
+          tamanhoBytes: conteudo.length,
+          conteudo,
+          criadoPor: null,
+        })
+        .returning({ id: midia.id });
+
+      await this.auditoria.registrar({
+        contaId,
+        atorTipo: 'sistema',
+        acao: 'midia.puxada_da_meta',
+        entidade: 'midia',
+        entidadeId: criada!.id,
+        detalhe: { modelo: nome, tipo: tipoMime, bytes: conteudo.length },
+      });
+      return criada!.id;
+    });
+
+    return `${PREFIXO_MIDIA}${id}`;
   }
 
   /** As mídias da conta, sem os bytes. */

@@ -16,7 +16,13 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-import { DestinatarioDto, TETO_DESTINATARIOS, VariavelDeListaDto } from './criar-campanha.dto';
+import {
+  DestinatarioDto,
+  LIMITE_DO_CUPOM,
+  REFERENCIA_DE_MIDIA,
+  TETO_DESTINATARIOS,
+  VariavelDeListaDto,
+} from './criar-campanha.dto';
 import { PublicoDaCampanhaDto } from './publico-da-campanha.dto';
 
 const HORA = new RegExp('^([01][0-9]|2[0-3]):[0-5][0-9]$');
@@ -100,6 +106,25 @@ export class EditarCampanhaDto {
   @ValidateNested()
   @Type(() => VariavelDeListaDto)
   variavelCabecalho?: VariavelDeListaDto;
+
+  /**
+   * O arquivo que vai no topo da mensagem NESTA campanha, no lugar do arquivo do
+   * modelo (`midia:<id>`, de `POST /midia`). Ausente mantém o que a campanha tem; `null` = o do modelo.
+   */
+  @ApiProperty({ required: false, nullable: true, type: String })
+  @IsOptional()
+  @Matches(REFERENCIA_DE_MIDIA, { message: 'O arquivo escolhido não é válido. Escolha de novo.' })
+  midiaCabecalho?: string | null;
+
+  /**
+   * O código do botão de copiar NESTA campanha, no lugar do código do modelo.
+   * Ausente mantém o que a campanha tem; `null` = o do modelo. A Meta aceita até 20 caracteres.
+   */
+  @ApiProperty({ required: false, nullable: true, type: String })
+  @IsOptional()
+  @IsString()
+  @MaxLength(LIMITE_DO_CUPOM, { message: `O código do cupom aceita até ${LIMITE_DO_CUPOM} caracteres.` })
+  cupomCodigo?: string | null;
 
   // ---- janela e ritmo: valem em qualquer situação editável
 

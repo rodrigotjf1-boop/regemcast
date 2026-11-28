@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 
+import { ImagemDoArquivo } from '@/components/app/arquivo-visivel';
 import { EditorModelo } from '@/components/app/editor-modelo';
 import {
   IconeConversa,
@@ -23,7 +24,7 @@ import { EsqueletoLista } from '@/components/ui/esqueleto';
 import { EstadoErro } from '@/components/ui/estado-erro';
 import { nomeDoAplicativo } from '@/lib/aplicativo';
 import { mensagemDoErro } from '@/lib/api';
-import { modelos as modelosSalvos, whatsapp } from '@/lib/servicos';
+import { midia, modelos as modelosSalvos, whatsapp } from '@/lib/servicos';
 import type { ModeloDeMensagem, ModeloSalvo } from '@/lib/tipos';
 
 /**
@@ -377,13 +378,18 @@ function CartaoModelo({
   aoExcluir,
 }: {
   modelo: ModeloDeMensagem;
-  /** O nosso registro dele. Sem ele o modelo nasceu fora do RegemCast: só leitura. */
+  /** O nosso registro dele. Sem ele o modelo já existia na conta: dispara, mas não se edita por aqui. */
   local?: ModeloSalvo;
   aoEditar: () => void;
   aoExcluir: () => void;
 }) {
   const qualidade = modelo.qualidade ? QUALIDADE[modelo.qualidade] : undefined;
   const alertas = modelo.alertas ?? [];
+  const topo = modelo.exige?.cabecalho;
+  const arquivoDoTopo = topo === 'image' ? midia.doTopoDoModelo(modelo) : null;
+  const temMidiaNoTopo = topo === 'image' || topo === 'video' || topo === 'document';
+  const rotuloDoTopo = topo === 'image' ? '🖼 Imagem no topo' : topo === 'video' ? '▶ Vídeo no topo' : '📄 Documento no topo';
+  const podeDisparar = modelo.status === 'aprovado' && (modelo.exige?.semSuporte.length ?? 0) === 0;
   return (
     <article className="cartao-interativo flex h-full flex-col overflow-hidden rounded-card border border-borda bg-superficie shadow-card">
       <div className="flex items-start justify-between gap-2 p-4">
@@ -435,8 +441,18 @@ function CartaoModelo({
       */}
       <div className="fundo-pontos flex-1 bg-superficie-2/70 px-4 py-5">
         <div className="max-w-[92%] rounded-2xl rounded-tl-md bg-superficie p-3 shadow-sm">
-          {modelo.cabecalho && <p className="mb-1 text-sm font-semibold text-tinta">{modelo.cabecalho}</p>}
-          <p className="line-clamp-6 whitespace-pre-wrap text-sm leading-relaxed text-tinta">{modelo.corpo}</p>
+          {temMidiaNoTopo ? (
+            arquivoDoTopo ? (
+              <div className="mb-2 flex aspect-[4/3] items-center justify-center overflow-hidden rounded-lg bg-superficie-2 text-xs text-tinta-suave">
+                <ImagemDoArquivo endereco={arquivoDoTopo} seFalhar={rotuloDoTopo} />
+              </div>
+            ) : (
+              <p className="mb-1 text-xs font-medium text-tinta-suave">{rotuloDoTopo}</p>
+            )
+          ) : (
+            modelo.cabecalho && <p className="mb-1 text-sm font-semibold text-tinta">{modelo.cabecalho}</p>
+          )}
+          <p className="line-clamp-6 whitespace-pre-wrap text-sm leading-relaxed text-tinta [overflow-wrap:anywhere]">{modelo.corpo}</p>
           {modelo.rodape && <p className="mt-1.5 text-xs text-tinta-suave">{modelo.rodape}</p>}
           {modelo.botoes.length > 0 && (
             <ul className="mt-2 divide-y divide-borda border-t border-borda">
@@ -476,7 +492,9 @@ function CartaoModelo({
             </Button>
           </span>
         ) : (
-          <span className="text-[0.7rem]">Criado fora do RegemCast</span>
+          <span className="text-[0.7rem]">
+            {podeDisparar ? 'Já estava na sua conta · pronto para disparar' : 'Já estava na sua conta da Meta'}
+          </span>
         )}
       </div>
 

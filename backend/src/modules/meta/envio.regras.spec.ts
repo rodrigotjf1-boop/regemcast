@@ -7,6 +7,7 @@
  * Os componentes de entrada são os que `GET /{waba}/message_templates` devolve.
  */
 import {
+  amostrasDoModelo,
   CabecalhoSemValor,
   componentesDoEnvio,
   exigenciasDoEnvio,
@@ -21,6 +22,84 @@ import {
 
 const AGORA = new Date('2026-10-01T15:00:00Z');
 const semMidia = new Map<string, MidiaNaMeta>();
+
+describe('amostrasDoModelo — o que a Meta guarda de um modelo que já existia na conta', () => {
+  // A forma do exemplo do "Get all templates" ("Template management", Meta, conferido em 28/11/2026).
+  const ENDERECO = 'https://scontent.whatsapp.net/v/t61.0-34/exemplo.jpg?oh=00&oe=00';
+
+  it('o arquivo do cabeçalho vem como endereço', () => {
+    expect(
+      amostrasDoModelo([
+        { type: 'HEADER', format: 'IMAGE', example: { header_handle: [ENDERECO] } },
+        { type: 'BODY', text: 'Olha!' },
+      ]),
+    ).toEqual({ cabecalho: ENDERECO, cupom: null, cartoes: [] });
+  });
+
+  it('handle de upload (o da criação) não é endereço: não serve para baixar', () => {
+    expect(amostrasDoModelo([{ type: 'HEADER', format: 'IMAGE', example: { header_handle: ['4::aW1hZ2U='] } }]).cabecalho).toBeNull();
+    expect(amostrasDoModelo([{ type: 'HEADER', format: 'IMAGE', example: { header_handle: ['http://sem-tls.example/a.jpg'] } }]).cabecalho).toBeNull();
+    expect(amostrasDoModelo([{ type: 'HEADER', format: 'IMAGE' }]).cabecalho).toBeNull();
+  });
+
+  it('o código do cupom, como texto ou como lista', () => {
+    const com = (example: unknown) => amostrasDoModelo([{ type: 'BUTTONS', buttons: [{ type: 'URL' }, { type: 'COPY_CODE', example }] }]).cupom;
+    expect(com('250FF')).toBe('250FF');
+    expect(com(['250FF'])).toBe('250FF');
+    expect(com(undefined)).toBeNull();
+  });
+
+  it('carrossel: um por cartão, na ordem, com nulo em quem não veio', () => {
+    const cartao = (handle?: string) => ({
+      components: [{ type: 'HEADER', format: 'IMAGE', ...(handle ? { example: { header_handle: [handle] } } : {}) }, { type: 'BODY', text: 'X' }],
+    });
+    expect(amostrasDoModelo([{ type: 'CAROUSEL', cards: [cartao(ENDERECO), cartao()] }]).cartoes).toEqual([ENDERECO, null]);
+  });
+
+  it('o que não é lista de componentes não derruba', () => {
+    for (const torto of [null, undefined, 'x', [null, 1]]) {
+      expect(amostrasDoModelo(torto)).toEqual({ cabecalho: null, cupom: null, cartoes: [] });
+    }
+  });
+});
+
+describe('variável com nome', () => {
+  it.each([
+    ['no corpo', [{ type: 'BODY', text: 'Oi, {{nome}}!' }]],
+    ['no título', [{ type: 'HEADER', format: 'TEXT', text: 'Oi, {{ first_name }}' }, { type: 'BODY', text: 'Novidade.' }]],
+  ])('%s: o disparo ainda não sabe mandar, e diz', (_caso, componentes) => {
+    expect(exigenciasDoEnvio(componentes).semSuporte.join()).toContain('variável com nome');
+  });
+
+  it('a numerada segue valendo', () => {
+    expect(exigenciasDoEnvio([{ type: 'BODY', text: 'Oi, {{1}} e {{ 2 }}!' }]).semSuporte).toEqual([]);
+  });
+});
+
+describe('o plano guarda o que foi escolhido na campanha', () => {
+  it('a marca do arquivo e do cupom sobrevive à leitura; sem ela, o plano lido é o de antes', () => {
+    const escolhido = {
+      cabecalho: { tipo: 'image', midia: 'midia:aaa', escolhida: true },
+      cupom: { indice: 0, codigo: 'VOLTA10', escolhido: true },
+    };
+    expect(lerPlano(escolhido)).toEqual(escolhido);
+    expect(lerPlano({ cabecalho: { tipo: 'image', midia: 'midia:aaa', escolhida: 'sim' } })).toEqual({
+      cabecalho: { tipo: 'image', midia: 'midia:aaa' },
+    });
+  });
+
+  it('a marca não vai para a Meta', () => {
+    const plano = lerPlano({
+      cabecalho: { tipo: 'image', midia: 'midia:aaa', escolhida: true },
+      cupom: { indice: 0, codigo: 'VOLTA10', escolhido: true },
+    });
+    const saida = componentesDoEnvio(plano, { variaveis: [], midias: new Map([['midia:aaa', { id: 'M1' }]]), agora: AGORA });
+    expect(saida).toEqual([
+      { type: 'header', parameters: [{ type: 'image', image: { id: 'M1' } }] },
+      { type: 'button', sub_type: 'copy_code', index: 0, parameters: [{ type: 'coupon_code', coupon_code: 'VOLTA10' }] },
+    ]);
+  });
+});
 
 describe('exigenciasDoEnvio — o que o modelo pede', () => {
   it('modelo só de texto, com rodapé e botões comuns: o envio é o de sempre', () => {

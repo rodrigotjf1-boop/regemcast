@@ -560,16 +560,43 @@ migration 037 o disparo só preenchia as variáveis do corpo — modelo com imag
 cupom, oferta ou carrossel era aceito na campanha e recusado em todas as
 mensagens.
 
-**A forma vem da Meta; os valores, do modelo como foi criado no Regemcast**
-(`meta/envio.regras.ts`, decisões do dono em 01/10/2026):
+**A forma vem da Meta; os valores, da campanha, do modelo como foi criado no
+Regemcast ou do exemplo que a Meta guarda** (`meta/envio.regras.ts`, decisões
+do dono em 01/10/2026 e 28/11/2026):
 
 | O que o modelo tem | O que vai no envio | De onde sai |
 | --- | --- | --- |
-| Imagem, vídeo ou documento no cabeçalho | `header` com a mídia | A mídia do próprio modelo (`modelo.cabecalho_midia`) |
+| Imagem, vídeo ou documento no cabeçalho | `header` com a mídia | O arquivo escolhido NA CAMPANHA (`midiaCabecalho`, "Trocar" no formulário); senão a mídia do próprio modelo (`modelo.cabecalho_midia`); senão o arquivo de exemplo que a Meta guarda, puxado na hora (ver abaixo) |
 | Variável no título (cabeçalho de texto) | `header` com o texto | Campo da campanha (`variavelCabecalho`): texto fixo, ou o nome do contato com um reserva. Resolvido na montagem, por pessoa (`campanha_destinatario.variavel_cabecalho`) |
 | Oferta por tempo limitado | `limited_time_offer` com o vencimento | Agora + as horas do modelo (`modelo.lto_horas`; sem valor, 3). Instante ABSOLUTO em milissegundos — o exemplo da própria Meta traz uma duração e contradiz a descrição do campo |
-| Botão de copiar código | `button` / `copy_code` na posição que a Meta deu ao botão | O código cadastrado no modelo |
-| Carrossel | `carousel` com um cartão por imagem, na ordem | A imagem de cada cartão do modelo; a resposta rápida do cartão vai com o próprio texto como `payload` |
+| Botão de copiar código | `button` / `copy_code` na posição que a Meta deu ao botão | O código digitado NA CAMPANHA (`cupomCodigo`, até 20 caracteres); senão o cadastrado no modelo. O código de EXEMPLO da Meta nunca vai sozinho: a tela o sugere ("Usar este") e a pessoa confirma |
+| Carrossel | `carousel` com um cartão por imagem, na ordem | A imagem de cada cartão do modelo, ou o exemplo da Meta de cada cartão; a resposta rápida do cartão vai com o próprio texto como `payload` |
+
+**Modelo que já existia na conta** (criado no painel da Meta ou por outro
+sistema, como um cardápio digital): dispara como os nossos, desde 28/11/2026
+(ERR-061; antes a campanha recusava "não foi criado pelo Regemcast"). A leitura
+`GET /{waba}/message_templates` devolve em `example.header_handle` o ENDEREÇO do
+arquivo de exemplo ("Template management", exemplo do "Get all templates",
+conferido em 28/11/2026) — na criação o mesmo campo é um handle de upload
+(`4::…`), que não serve para baixar. A montagem da campanha baixa esse arquivo
+(`MidiaService.puxarDaMeta`, pelo `baixarPublico`: https, IP público, tamanho
+cortado), confere o tipo pelos BYTES e o guarda em `midia`, sem dono
+(auditoria `midia.puxada_da_meta`, sem o endereço, que é assinado). O mesmo
+conteúdo não entra duas vezes na conta (comparação pelo sha256, com trava por
+conteúdo para duas campanhas montadas juntas). Se a Meta não entregar o arquivo
+(vídeo, documento e carrossel não têm o exemplo documentado na leitura), a
+campanha pede o arquivo nela mesma. A tela mostra o exemplo da Meta no cartão
+"Na Meta" e no formulário ("Vai a imagem que está no modelo, na sua conta da
+Meta"); `GET /whatsapp/modelos` traz `amostra` e `noRegemcast`.
+
+**O site mostra o arquivo direto da API** (`<img>`/`<video>` com o cookie). O
+helmet põe `Cross-Origin-Resource-Policy: same-origin` em toda resposta, e site
+e API são ORIGENS diferentes: o navegador descartava a imagem da prévia e a
+mídia da conversa (ERR-060). As rotas de arquivo (`GET /midia/:id`,
+`GET /conversas/:id/mensagens/:m/midia`) saem com `same-site`
+(`common/arquivo-para-o-site.ts`, posto antes da autenticação: o 401 também
+leva o cabeçalho), e `GET /midia/:id` responde em pedaços (`Range`, 206), que o
+vídeo do iPhone exige.
 
 - **É uma foto tirada ao criar a campanha** (`campanha.envio`), como o público:
   editar o modelo depois não muda campanha montada. Nulo = só o corpo, e o
@@ -587,12 +614,19 @@ mensagens.
 - **O app monta a campanha com as mesmas regras do site**: a variável do
   título (`variavelCabecalho`), as linhas que dizem o que a mensagem leva do
   modelo, o aviso do que o disparo ainda não sabe mandar e o aviso da campanha
-  pausada pelo modelo.
-- **Recusa antes de gravar**, com a frase dizendo o que falta: modelo com mídia
-  ou cupom que não foi criado pelo Regemcast (não temos o arquivo nem o código),
-  arquivo que não está mais guardado, variável do título sem valor. E o que o
+  pausada pelo modelo. Ainda NÃO tem o "Trocar" do arquivo do topo nem o campo
+  do cupom (28/11/2026): pelo app, o modelo que já existia na conta vai com o
+  arquivo de exemplo da Meta, e o de cupom é recusado pedindo o código — que
+  se digita no site. Editar pelo app não apaga o que foi escolhido no site
+  (campo ausente mantém).
+- **Recusa antes de gravar**, com a frase dizendo o que falta: arquivo do topo
+  que nem o modelo nem a Meta têm (escolha na campanha), cupom de modelo que
+  veio da conta da Meta sem o código digitado, arquivo escolhido de outro tipo
+  ou que não está mais guardado, variável do título sem valor. E o que o
   disparo ainda não sabe mandar: botão de link com variável, cabeçalho de
-  localização, cartão com variável no texto, modelo de código de verificação.
+  localização, cartão com variável no texto, modelo de código de verificação e
+  variável com nome (`{{nome}}`, que o painel da Meta oferece; o envio dela leva
+  `parameter_name`, e o disparo daqui preenche por posição).
 - **A mídia sobe à Meta uma vez, não uma por destinatário.** Enviar exige o id
   de `POST /{numero}/media` — outra rota, e outro identificador, que o
   `header_handle` da criação. O id vale 30 dias e fica em `midia_envio`, por
@@ -1090,6 +1124,7 @@ Fica para o próximo PR da etapa: a conferência com o relatório de custo da Me
 
 - [Revisão de modelos — motivos de recusa](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-review/) · [Componentes de modelo](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components/) (conferidas em 25/09/2026)
 
+- Modelo que já existia na conta: [Template management (exemplo do "Get all templates" com `example.header_handle` como endereço)](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-management/) · [Template media (envio por `id` ou `link`)](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-media/) · [Componentes (código de copiar até 20 caracteres)](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components) (conferidas em 28/11/2026)
 - Envio de modelo: [Media card carousel templates](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/marketing-templates/media-card-carousel-templates) · [Coupon code templates](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/marketing-templates/coupon-templates) · [Limited-time offer templates](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/marketing-templates/limited-time-offer-templates) · [Custom marketing templates](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/marketing-templates/custom-marketing-templates) · [Media (upload para envio)](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/media) (conferidas em 01/10/2026)
 - [Pricing on the WhatsApp Business Platform (o que define o preço, calendário de mudanças, arquivos de tarifas por moeda)](https://developers.facebook.com/docs/whatsapp/pricing) (conferida em 02/10/2026; os arquivos de tarifas não puderam ser lidos por ferramenta — o valor entra pelo console)
 - [Status messages webhook reference (objeto `pricing`)](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/status) · [Pricing (cobrança por mensagem, na entrega)](https://developers.facebook.com/docs/whatsapp/pricing) (conferidas em 01/10/2026)

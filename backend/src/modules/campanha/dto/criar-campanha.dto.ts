@@ -36,6 +36,12 @@ const HORA = new RegExp('^([01][0-9]|2[0-3]):[0-5][0-9]$');
  */
 export const TETO_DESTINATARIOS = 500;
 
+/** Arquivo guardado por nós. Endereço da internet não entra aqui: quem escolhe na campanha envia o arquivo. */
+export const REFERENCIA_DE_MIDIA = /^midia:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** O código do botão de copiar: até 20 caracteres ("Template components", Meta, conferido em 28/11/2026). */
+export const LIMITE_DO_CUPOM = 20;
+
 /** De onde sai o valor de uma variável quando o público é uma lista ou sai da base (`variaveis.ts`). */
 export { ORIGENS_VARIAVEL };
 
@@ -168,6 +174,25 @@ export class CriarCampanhaDto {
   @ValidateNested()
   @Type(() => VariavelDeListaDto)
   variavelCabecalho?: VariavelDeListaDto;
+
+  /**
+   * O arquivo que vai no topo da mensagem NESTA campanha, no lugar do arquivo do
+   * modelo (`midia:<id>`, de `POST /midia`). `null` = o do modelo.
+   */
+  @ApiProperty({ required: false, nullable: true, type: String })
+  @IsOptional()
+  @Matches(REFERENCIA_DE_MIDIA, { message: 'O arquivo escolhido não é válido. Escolha de novo.' })
+  midiaCabecalho?: string | null;
+
+  /**
+   * O código do botão de copiar NESTA campanha, no lugar do código do modelo.
+   * `null` = o do modelo. A Meta aceita até 20 caracteres.
+   */
+  @ApiProperty({ required: false, nullable: true, type: String })
+  @IsOptional()
+  @IsString()
+  @MaxLength(LIMITE_DO_CUPOM, { message: `O código do cupom aceita até ${LIMITE_DO_CUPOM} caracteres.` })
+  cupomCodigo?: string | null;
 
   // ---- janela de envio (opcional)
   //

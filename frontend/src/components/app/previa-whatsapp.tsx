@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from 'react';
 
+import { ImagemDoArquivo, VideoDoArquivo } from '@/components/app/arquivo-visivel';
 import { midia } from '@/lib/servicos';
+import { partesDoTexto } from '@/lib/texto-whatsapp';
 import type { DadosModelo } from '@/lib/tipos';
 import { BOTAO_SAIDA, levaBotaoDeSaida } from '@/lib/botao-saida';
 
@@ -192,7 +194,7 @@ export function PreviaWhatsapp({
           <BarraDoTopo cor={c} />
 
           <div
-            className="max-h-[24rem] space-y-1.5 overflow-y-auto px-2.5 py-3"
+            className="max-h-[24rem] space-y-1.5 overflow-y-auto overflow-x-hidden px-2.5 py-3"
             style={{ backgroundColor: c.fundo, backgroundImage: c.papel }}
           >
             <Balao cor={c} temBotoes={botoes.length > 0}>
@@ -211,20 +213,21 @@ export function PreviaWhatsapp({
               )}
 
               {cabecalho && !ehCarrossel && (
-                <p className="text-[0.82rem] font-semibold leading-snug" style={{ color: c.texto }}>
+                <p className="text-[0.82rem] font-semibold leading-snug [overflow-wrap:anywhere]" style={{ color: c.texto }}>
                   {cabecalho}
                 </p>
               )}
 
+              {/* Link comprido quebra no meio, como no aparelho: sem isto ele saía do balão e a prévia rolava de lado. */}
               <p
-                className="whitespace-pre-wrap text-[0.82rem] leading-[1.35]"
+                className="whitespace-pre-wrap text-[0.82rem] leading-[1.35] [overflow-wrap:anywhere]"
                 style={{ color: c.texto }}
               >
-                {corpo}
+                <TextoDoWhatsapp texto={corpo} />
               </p>
 
               {dados.rodape && !dados.ltoAtivo && !ehCarrossel && (
-                <p className="text-[0.68rem]" style={{ color: c.secundario }}>
+                <p className="text-[0.68rem] [overflow-wrap:anywhere]" style={{ color: c.secundario }}>
                   {dados.rodape}
                 </p>
               )}
@@ -266,6 +269,29 @@ export function PreviaWhatsapp({
         As variáveis aparecem com os exemplos preenchidos, que é como a mensagem chega de verdade.
       </p>
     </div>
+  );
+}
+
+/** `*negrito*`, `_itálico_`, `~riscado~`: desenhados, como o WhatsApp faz. */
+function TextoDoWhatsapp({ texto }: { texto: string }) {
+  return (
+    <>
+      {partesDoTexto(texto).map((p, i) => (
+        <span
+          key={i}
+          className={[
+            p.negrito ? 'font-bold' : '',
+            p.italico ? 'italic' : '',
+            p.riscado ? 'line-through' : '',
+            p.mono ? 'font-mono' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        >
+          {p.texto}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -322,9 +348,8 @@ function BarraDoTopo({ cor }: { cor: Cor }) {
 /**
  * A mídia no topo do balão, como o WhatsApp mostra.
  *
- * Imagem aparece de verdade — é o que a pessoa precisa conferir. Vídeo e
- * documento aparecem como o WhatsApp os desenha antes de tocar: um quadro com
- * o botão de play, e uma faixa com o ícone do arquivo.
+ * Imagem e vídeo aparecem de verdade — é o que a pessoa precisa conferir.
+ * Documento aparece como o WhatsApp o desenha: uma faixa com o ícone do arquivo.
  */
 function MidiaDoCabecalho({
   formato,
@@ -344,8 +369,7 @@ function MidiaDoCabecalho({
         style={{ backgroundColor: cor.placeholder, color: cor.secundario }}
       >
         {endereco ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={endereco} alt="" className="h-full w-full object-cover" />
+          <ImagemDoArquivo endereco={endereco} seFalhar={<span className="px-3 text-center">Não consegui mostrar a imagem aqui</span>} />
         ) : (
           'Escolha a imagem'
         )}
@@ -354,11 +378,12 @@ function MidiaDoCabecalho({
   }
 
   if (formato === 'VIDEO') {
+    const desenho = (
+      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-sm text-black">▶</span>
+    );
     return (
-      <div className="-mx-1 -mt-1 flex aspect-video items-center justify-center rounded-[0.35rem] bg-black/80">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-sm text-black">
-          ▶
-        </span>
+      <div className="-mx-1 -mt-1 flex aspect-video items-center justify-center overflow-hidden rounded-[0.35rem] bg-black/80">
+        {endereco ? <VideoDoArquivo endereco={endereco} seFalhar={desenho} /> : desenho}
       </div>
     );
   }
@@ -433,17 +458,16 @@ function Carrossel({
             style={{ backgroundColor: cor.placeholder, color: cor.secundario }}
           >
             {c.imagem && midia.endereco(c.imagem) ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={midia.endereco(c.imagem)!} alt="" className="h-full w-full object-cover" />
+              <ImagemDoArquivo endereco={midia.endereco(c.imagem)!} seFalhar="não consegui mostrar" />
             ) : (
               'sem imagem'
             )}
           </div>
           <p
-            className="line-clamp-3 px-2 py-1.5 text-[0.72rem] leading-snug"
+            className="line-clamp-3 px-2 py-1.5 text-[0.72rem] leading-snug [overflow-wrap:anywhere]"
             style={{ color: cor.texto }}
           >
-            {c.corpo || 'Texto do cartão'}
+            <TextoDoWhatsapp texto={c.corpo || 'Texto do cartão'} />
           </p>
           {(c.botoes ?? []).map((b, j) => (
             <div

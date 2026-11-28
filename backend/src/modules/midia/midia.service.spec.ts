@@ -8,6 +8,12 @@
 import { BadRequestException } from '@nestjs/common';
 
 jest.mock('../../config/env', () => ({ env: { meta: {} } }));
+jest.mock('../../common/baixar-publico', () => ({
+  ...jest.requireActual('../../common/baixar-publico'),
+  baixarPublico: jest.fn(),
+}));
+
+import { baixarPublico, DownloadFalhou } from '../../common/baixar-publico';
 
 import { MidiaIndisponivel, MidiaService, type ArquivoRecebido } from './midia.service';
 
@@ -94,6 +100,76 @@ describe('guardar mídia', () => {
   it('recusa arquivo curto demais para ter assinatura', async () => {
     const curto = { originalname: 'x', mimetype: 'image/jpeg', size: 3, buffer: Buffer.from(JPEG.slice(0, 3)) };
     await expect(servico().guardar(CONTA, USUARIO, curto)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('puxar da Meta o arquivo de um modelo que já existia', () => {
+  const ENDERECO = 'https://scontent.whatsapp.net/v/t61.0-34/exemplo.jpg?oh=assinatura-secreta';
+  const veio = (tipoMime: string, inicio: number[] | string, tamanho = 1024) =>
+    (baixarPublico as jest.Mock).mockResolvedValueOnce({ conteudo: arquivo(tipoMime, inicio, tamanho).buffer, tipoMime });
+
+  /** O serviço com um banco que anota o que entrou e devolve (ou não) um arquivo igual. */
+  function comBanco(igual: unknown[] = []) {
+    const entrou: Record<string, unknown>[] = [];
+    const registrar = jest.fn();
+    const db = {
+      execute: jest.fn().mockResolvedValue({ rows: [] }),
+      select: () => consulta(igual),
+      insert: () => {
+        const c = consulta([{ id: 'nova' }]);
+        c.values = (v: Record<string, unknown>) => (entrou.push(v), c);
+        return c;
+      },
+    };
+    const ctx = { comConta: <T>(_c: string, fn: (d: typeof db) => Promise<T>) => fn(db) };
+    return { servico: new MidiaService(ctx as never, {} as never, { registrar } as never), entrou, registrar };
+  }
+
+  it('guarda o arquivo com o tipo dos BYTES, sem dono, e devolve a referência', async () => {
+    const { servico: s, entrou, registrar } = comBanco();
+    // A Meta pode servir com outro content-type: quem decide é o conteúdo.
+    veio('application/octet-stream', JPEG);
+
+    await expect(s.puxarDaMeta(CONTA, ENDERECO, 'image', 'black_friday1')).resolves.toBe('midia:nova');
+
+    expect(entrou[0]).toMatchObject({ contaId: CONTA, nomeArquivo: 'black_friday1.jpg', tipoMime: 'image/jpeg', tamanhoBytes: 1024, criadoPor: null });
+    expect(registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'midia.puxada_da_meta', atorTipo: 'sistema' }));
+    // O endereço é assinado: abre o arquivo do cliente. Não vai para a auditoria.
+    expect(JSON.stringify(registrar.mock.calls)).not.toContain('assinatura-secreta');
+  });
+
+  it('o mesmo arquivo já está guardado: usa o que tem, sem gravar de novo', async () => {
+    const { servico: s, entrou } = comBanco([{ id: 'antiga' }]);
+    veio('image/jpeg', JPEG);
+    await expect(s.puxarDaMeta(CONTA, ENDERECO, 'image', 'x')).resolves.toBe('midia:antiga');
+    expect(entrou).toEqual([]);
+  });
+
+  it.each([
+    ['o tipo não é o do cabeçalho (vídeo pedido, veio imagem)', 'video', 'image/jpeg', JPEG, 1024],
+    ['tipo que a Meta não aceita no envio (webp)', 'image', 'image/webp', 'RIFF0000WEBP', 1024],
+    ['uma página no lugar do arquivo', 'image', 'image/jpeg', '<html>vencido</html>', 1024],
+    ['imagem acima de 5 MB', 'image', 'image/jpeg', JPEG, 6 * 1024 * 1024],
+  ] as const)('%s: não guarda e devolve nulo', async (_caso, formato, tipoMime, inicio, tamanho) => {
+    const { servico: s, entrou } = comBanco();
+    veio(tipoMime, inicio as number[] | string, tamanho);
+    await expect(s.puxarDaMeta(CONTA, ENDERECO, formato, 'x')).resolves.toBeNull();
+    expect(entrou).toEqual([]);
+  });
+
+  it('endereço vencido (403): nulo, sem o endereço no log', async () => {
+    const { servico: s } = comBanco();
+    const aviso = jest.spyOn((s as unknown as { log: { warn: (t: string) => void } }).log, 'warn').mockImplementation(() => undefined);
+    (baixarPublico as jest.Mock).mockRejectedValueOnce(new DownloadFalhou('status 403', 'status'));
+    await expect(s.puxarDaMeta(CONTA, ENDERECO, 'image', 'x')).resolves.toBeNull();
+    expect(String(aviso.mock.calls[0]?.[0])).toContain('status 403');
+    expect(String(aviso.mock.calls[0]?.[0])).not.toContain('assinatura-secreta');
+  });
+
+  it('defeito que não é do download não vira "a Meta não entregou"', async () => {
+    const { servico: s } = comBanco();
+    (baixarPublico as jest.Mock).mockRejectedValueOnce(new TypeError('defeito'));
+    await expect(s.puxarDaMeta(CONTA, ENDERECO, 'image', 'x')).rejects.toBeInstanceOf(TypeError);
   });
 });
 

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
+import { ArquivoDaCampanha } from '@/components/app/arquivo-da-campanha';
 import { CustoDaPrevia } from '@/components/app/custo-na-meta';
 import { JANELA_VAZIA, JanelaEnvio, janelaParaEnvio, problemaDosTetos, type Janela } from '@/components/app/janela-envio';
 import { IconeMais } from '@/components/app/icones';
@@ -20,7 +21,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { mensagemDoErro } from '@/lib/api';
 import { explicacaoDaCategoria, nomeDaCategoria, tomDaCategoria } from '@/lib/categorias';
 import { formatarData, formatarNumero } from '@/lib/formato';
-import { campanhas, contatos, whatsapp } from '@/lib/servicos';
+import { campanhas, contatos, midia, whatsapp } from '@/lib/servicos';
 import type {
   ListaDeContatos,
   ModeloDeMensagem,
@@ -70,6 +71,8 @@ type OrigemDoTitulo = (typeof ORIGENS_DO_TITULO)[number];
 const LIMITE_DO_TITULO = 60;
 
 const NOME_DA_MIDIA = { image: 'a imagem', video: 'o vídeo', document: 'o documento' } as const;
+/** O código do botão de copiar: o limite da Meta, o mesmo do servidor. */
+const LIMITE_DO_CUPOM = 20;
 
 function ehMidia(tipo: string | null | undefined): tipo is keyof typeof NOME_DA_MIDIA {
   return tipo === 'image' || tipo === 'video' || tipo === 'document';
@@ -83,9 +86,8 @@ function oQueVaiDoModelo(modelo: ModeloDeMensagem): string[] {
   const pede = modelo.exige;
   if (!pede) return [];
   const linhas: string[] = [];
-  if (ehMidia(pede.cabecalho)) linhas.push(`Vai com ${NOME_DA_MIDIA[pede.cabecalho]} do modelo no topo da mensagem.`);
   if (pede.cartoes.length) linhas.push(`Carrossel com ${pede.cartoes.length} cartões: cada um vai com a imagem do modelo.`);
-  if (pede.cupomNoBotao !== null) linhas.push('O botão de copiar código leva o código cadastrado no modelo.');
+  if (pede.cupomNoBotao !== null && modelo.noRegemcast?.cupom) linhas.push('O botão de copiar código leva o código cadastrado no modelo.');
   if (pede.oferta) linhas.push('Oferta por tempo limitado: vale a partir do envio, pelas horas definidas no modelo (3 se não houver).');
   return linhas;
 }
@@ -212,6 +214,10 @@ export function FormularioCampanha({
       : 'fixo',
   );
   const [tituloValor, setTituloValor] = useState(campanha?.variavelCabecalho?.valor ?? '');
+  /** O arquivo do topo escolhido nesta campanha; vazio = o do modelo. */
+  const [arquivoDoTopo, setArquivoDoTopo] = useState(campanha?.midiaCabecalho ?? '');
+  /** O código do botão de copiar, quando o modelo veio da conta da Meta e o código não está aqui. */
+  const [cupom, setCupom] = useState(campanha?.cupomCodigo ?? '');
   /** A conta tem saldo de cashback lido do Cardápio Web: as variáveis de cashback aparecem. */
   const [cashbackNaConta, setCashbackNaConta] = useState(false);
   const [erro, setErro] = useState('');
@@ -354,6 +360,10 @@ export function FormularioCampanha({
 
   const escolhido = modelos?.find((m) => m.id === modeloId) ?? null;
   const ehMarketing = (escolhido?.categoria ?? '').toLowerCase() === 'marketing';
+  const tipoDoTopo = ehMidia(escolhido?.exige?.cabecalho) ? escolhido!.exige!.cabecalho : null;
+  const topoDoModelo = escolhido && tipoDoTopo ? midia.doTopoDoModelo(escolhido) : null;
+  // O código de EXEMPLO da Meta pode não ser o da promoção: ele é sugerido, nunca usado sem a pessoa confirmar.
+  const pedeCupom = Boolean(escolhido && (escolhido.exige?.cupomNoBotao ?? null) !== null && !escolhido.noRegemcast?.cupom);
 
   // Descanso: vale para campanha NOVA de marketing. A prévia usa a mesma regra
   // do envio, que confere de novo na hora de mandar.
@@ -462,6 +472,15 @@ export function FormularioCampanha({
       return;
     }
 
+    if (tipoDoTopo && !arquivoDoTopo && !topoDoModelo) {
+      setErro(`Escolha ${NOME_DA_MIDIA[tipoDoTopo as keyof typeof NOME_DA_MIDIA]} que vai no topo da mensagem.`);
+      return;
+    }
+    if (pedeCupom && !cupom.trim()) {
+      setErro('Informe o código do cupom que o botão de copiar leva.');
+      return;
+    }
+
     const problemaJanela = janela.ativa ? problemaDosTetos(janela) : null;
     if (problemaJanela) {
       setErro(problemaJanela);
@@ -478,6 +497,8 @@ export function FormularioCampanha({
         modeloId: escolhido!.id,
         modeloCategoria: escolhido!.categoria,
         ...(temTitulo ? { variavelCabecalho: { origem: origemDoTitulo, valor: tituloValor.trim() } } : {}),
+        ...(tipoDoTopo ? { midiaCabecalho: arquivoDoTopo || null } : {}),
+        ...(pedeCupom ? { cupomCodigo: cupom.trim() } : {}),
         ...(!editando && ehDono && ignorarDescanso ? { ignorarDescanso: true } : {}),
         ...(publico !== 'numeros'
           ? {
@@ -585,6 +606,9 @@ export function FormularioCampanha({
                 setOrigens([]);
                 setTituloOrigem('fixo');
                 setTituloValor('');
+                // O arquivo e o cupom de um modelo não valem para o outro.
+                setArquivoDoTopo('');
+                setCupom('');
               }}
             >
               <option value="">Escolha…</option>
@@ -615,9 +639,50 @@ export function FormularioCampanha({
             {escolhido.cabecalho && !ehMidia(escolhido.exige?.cabecalho) && (
               <p className="text-sm font-semibold leading-relaxed text-tinta">{escolhido.cabecalho}</p>
             )}
-            <p className="whitespace-pre-wrap text-sm leading-relaxed text-tinta">
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-tinta [overflow-wrap:anywhere]">
               {escolhido.corpo}
             </p>
+
+            {ehMidia(escolhido.exige?.cabecalho) && (
+              <ArquivoDaCampanha
+                // Um modelo, um seletor: o nome do arquivo de um não fica no outro.
+                key={escolhido.id}
+                tipo={escolhido.exige!.cabecalho as 'image' | 'video' | 'document'}
+                doModelo={topoDoModelo}
+                veioDaMeta={!escolhido.noRegemcast?.cabecalhoMidia}
+                escolhido={arquivoDoTopo}
+                aoMudar={setArquivoDoTopo}
+              />
+            )}
+
+            {pedeCupom && (
+              <div className="space-y-1.5 rounded-lg border border-borda bg-superficie p-2.5">
+                <Label htmlFor="cupom-campanha">Código do cupom</Label>
+                <Input
+                  id="cupom-campanha"
+                  value={cupom}
+                  maxLength={LIMITE_DO_CUPOM}
+                  placeholder="Ex.: VOLTA10"
+                  onChange={(e) => setCupom(e.target.value)}
+                />
+                <p className="text-xs leading-relaxed text-tinta-suave">
+                  É o que o botão de copiar leva. Confira: todo mundo desta campanha recebe este código.
+                  {escolhido.amostra?.cupom && escolhido.amostra.cupom !== cupom.trim() && (
+                    <>
+                      {' '}
+                      No modelo, o exemplo é <strong className="numerico text-tinta">{escolhido.amostra.cupom}</strong>.{' '}
+                      <button
+                        type="button"
+                        className="font-medium text-acento-forte underline underline-offset-4"
+                        onClick={() => setCupom(escolhido.amostra!.cupom!)}
+                      >
+                        Usar este
+                      </button>
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
 
             {oQueVaiDoModelo(escolhido).length > 0 && (
               <ul className="space-y-0.5 text-xs leading-relaxed text-tinta-suave">

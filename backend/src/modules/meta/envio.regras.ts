@@ -60,11 +60,13 @@ export interface PlanoDeEnvio {
    * (`origem` e `valor`, como as variáveis do corpo), para a tela reabrir o
    * rascunho preenchido.
    */
-  cabecalho?: { tipo: TipoDeMidia; midia: string } | { tipo: 'texto'; origem?: string; valor?: string };
+  cabecalho?:
+    | { tipo: TipoDeMidia; midia: string; /** Escolhida NESTA campanha, no lugar da do modelo. */ escolhida?: true }
+    | { tipo: 'texto'; origem?: string; valor?: string };
   /** Oferta por tempo limitado: por quantas horas vale depois de enviada. */
   oferta?: { horas: number };
   /** O botão de copiar código: a posição dele na Meta e o código. */
-  cupom?: { indice: number; codigo: string };
+  cupom?: { indice: number; codigo: string; /** Digitado NESTA campanha, no lugar do do modelo. */ escolhido?: true };
   /** Os cartões do carrossel, em ordem. */
   cartoes?: Array<{ tipo: 'image' | 'video'; midia: string; respostas: RespostaRapida[] }>;
 }
@@ -76,6 +78,9 @@ const TIPOS_DE_MIDIA: readonly string[] = ['image', 'video', 'document'];
 
 /** `{{1}}` ou `{{nome}}`: qualquer variável, numerada ou nomeada. */
 const VARIAVEL = /\{\{\s*[^{}\s][^{}]*\}\}/;
+
+/** `{{nome}}`: variável com NOME. O envio dela leva `parameter_name`, que o disparo ainda não manda. */
+const VARIAVEL_COM_NOME = /\{\{\s*(?!\d+\s*\}\})[^{}\s][^{}]*\}\}/;
 
 type Objeto = Record<string, unknown>;
 
@@ -107,6 +112,12 @@ export function exigenciasDoEnvio(componentes: unknown): ExigenciasDoEnvio {
     else if (formato === 'text') cabecalho = VARIAVEL.test(texto(cab.text)) ? 'texto' : null;
     else if (formato === 'location') semSuporte.push('o cabeçalho é uma localização');
     else if (formato) semSuporte.push(`o cabeçalho é de um tipo que não conhecemos (${formato})`);
+  }
+
+  // Modelo feito no painel da Meta pode usar variável com nome. Sem esta recusa a campanha era montada (o corpo
+  // "não tinha" variável numerada), saía, e a Meta recusava a primeira mensagem (132000).
+  if ([cab, achar('BODY')].some((c) => VARIAVEL_COM_NOME.test(texto(c?.text)))) {
+    semSuporte.push('usa variável com nome, como {{nome}}, e o disparo daqui só preenche as numeradas, como {{1}}');
   }
 
   // ---- oferta por tempo limitado
@@ -162,6 +173,51 @@ export function exigenciasDoEnvio(componentes: unknown): ExigenciasDoEnvio {
   };
 }
 
+/**
+ * Os EXEMPLOS que a Meta guarda de um modelo: o arquivo do cabeçalho, o de cada
+ * cartão e o código do botão de copiar.
+ *
+ * É o que permite disparar um modelo que já existia na conta do cliente, criado
+ * por outro sistema ou no painel da Meta. Na leitura (`GET message_templates`),
+ * `example.header_handle` vem como ENDEREÇO do arquivo
+ * ("Template management", exemplo do "Get all templates", conferido em
+ * 28/11/2026); na criação, o mesmo campo é um handle de upload (`4::aW…`), que
+ * não serve para baixar — por isso só `https://` entra. O endereço é assinado e
+ * a Meta não documenta a validade: quem usa baixa na hora e guarda o arquivo.
+ */
+export interface AmostrasDoModelo {
+  /** O arquivo do cabeçalho de mídia; `null` = a Meta não entregou. */
+  cabecalho: string | null;
+  /** O código de exemplo do botão de copiar. É um EXEMPLO: quem dispara confirma. */
+  cupom: string | null;
+  /** O arquivo de cada cartão do carrossel, na ordem dos cartões. */
+  cartoes: Array<string | null>;
+}
+
+function enderecoDaAmostra(cabecalho: Objeto | undefined): string | null {
+  const exemplo = cabecalho?.example;
+  const handles = ehObjeto(exemplo) && Array.isArray(exemplo.header_handle) ? exemplo.header_handle : [];
+  const primeiro = texto(handles[0]).trim();
+  return /^https:\/\//i.test(primeiro) ? primeiro : null;
+}
+
+export function amostrasDoModelo(componentes: unknown): AmostrasDoModelo {
+  const partes = lista(componentes);
+  const achar = (tipo: string) => partes.find((c) => maiusculo(c.type) === tipo);
+
+  const botaoDoCupom = lista(achar('BUTTONS')?.buttons).find((b) => maiusculo(b.type) === 'COPY_CODE');
+  // A documentação mostra texto; a leitura já veio como lista de um item.
+  const exemploDoCupom = Array.isArray(botaoDoCupom?.example) ? botaoDoCupom.example[0] : botaoDoCupom?.example;
+
+  return {
+    cabecalho: enderecoDaAmostra(achar('HEADER')),
+    cupom: texto(exemploDoCupom).trim() || null,
+    cartoes: lista(achar('CAROUSEL')?.cards).map((cartao) =>
+      enderecoDaAmostra(lista(cartao.components).find((c) => maiusculo(c.type) === 'HEADER')),
+    ),
+  };
+}
+
 /** O modelo só pede as variáveis do corpo: o envio é o de sempre. */
 export function soPedeOCorpo(e: ExigenciasDoEnvio): boolean {
   return (
@@ -180,7 +236,11 @@ export function lerPlano(json: unknown): PlanoDeEnvio | null {
 
   const cab = json.cabecalho;
   if (ehObjeto(cab) && TIPOS_DE_MIDIA.includes(texto(cab.tipo)) && texto(cab.midia)) {
-    plano.cabecalho = { tipo: cab.tipo as TipoDeMidia, midia: texto(cab.midia) };
+    plano.cabecalho = {
+      tipo: cab.tipo as TipoDeMidia,
+      midia: texto(cab.midia),
+      ...(cab.escolhida === true ? { escolhida: true as const } : {}),
+    };
   } else if (ehObjeto(cab) && cab.tipo === 'texto') {
     plano.cabecalho = {
       tipo: 'texto',
@@ -195,7 +255,11 @@ export function lerPlano(json: unknown): PlanoDeEnvio | null {
 
   const cupom = json.cupom;
   if (ehObjeto(cupom) && Number.isInteger(cupom.indice) && texto(cupom.codigo)) {
-    plano.cupom = { indice: cupom.indice as number, codigo: texto(cupom.codigo) };
+    plano.cupom = {
+      indice: cupom.indice as number,
+      codigo: texto(cupom.codigo),
+      ...(cupom.escolhido === true ? { escolhido: true as const } : {}),
+    };
   }
 
   const cartoes = lista(json.cartoes).flatMap((c) =>

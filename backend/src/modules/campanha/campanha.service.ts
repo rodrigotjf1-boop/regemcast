@@ -54,6 +54,7 @@ import {
   soPedeOCorpo,
   type MidiaNaMeta,
   type PlanoDeEnvio,
+  type TipoDeMidia,
 } from '../meta/envio.regras';
 import {
   erroParaTela,
@@ -69,7 +70,7 @@ import { ErroGraph, GraphService } from '../meta/graph.service';
 import { MetaService, MODELO_APROVADO, type ModeloDeMensagem } from '../meta/meta.service';
 import { ROTULO_DO_PAGAMENTO_NA_META } from '../meta/pagamento';
 import { SaudeService } from '../meta/saude.service';
-import { MidiaIndisponivel, MidiaService } from '../midia/midia.service';
+import { MidiaIndisponivel, MidiaService, PREFIXO_MIDIA } from '../midia/midia.service';
 import { custoDaCampanha, custoDoPublico } from '../orcamento/custo.consulta';
 import type { CustoParaTela } from '../orcamento/custo.regras';
 import { estadoDoOrcamento, folgaDoTeto, folgaParaACampanha, registrarAvisos } from '../orcamento/orcamento.consulta';
@@ -561,6 +562,10 @@ export interface ResumoCampanha {
   tetoDoDisparo?: TetoDoDisparo | null;
   /** De onde sai a variável do título do modelo; nulo quando o modelo não tem. */
   variavelCabecalho: { origem: string; valor: string } | null;
+  /** O arquivo do topo escolhido NESTA campanha (`midia:<id>`); nulo = o do modelo. */
+  midiaCabecalho: string | null;
+  /** O código do cupom digitado NESTA campanha; nulo = o do modelo. */
+  cupomCodigo: string | null;
   criadoEm: Date;
   iniciadaEm: Date | null;
   concluidaEm: Date | null;
@@ -606,6 +611,31 @@ function variavelDoTitulo(plano: PlanoDeEnvio | null): { origem: string; valor: 
   const cab = plano?.cabecalho;
   return cab?.tipo === 'texto' && cab.origem ? { origem: cab.origem, valor: cab.valor ?? '' } : null;
 }
+
+/** O que a pessoa escolheu para uma campanha, no lugar do que o modelo traz. Nulo = o do modelo. */
+interface EscolhasDoEnvio {
+  midiaCabecalho: string | null;
+  cupomCodigo: string | null;
+}
+
+function escolhasDoPlano(plano: PlanoDeEnvio | null): EscolhasDoEnvio {
+  const cab = plano?.cabecalho;
+  return {
+    midiaCabecalho: cab && cab.tipo !== 'texto' && cab.escolhida ? cab.midia : null,
+    cupomCodigo: plano?.cupom?.escolhido ? plano.cupom.codigo : null,
+  };
+}
+
+/** Na edição: campo ausente mantém o que a campanha tem; `null` volta para o do modelo. */
+function escolhasDaEdicao(dto: Partial<EscolhasDoEnvio>, antes: PlanoDeEnvio | null): EscolhasDoEnvio {
+  const tinha = escolhasDoPlano(antes);
+  return {
+    midiaCabecalho: dto.midiaCabecalho === undefined ? tinha.midiaCabecalho : dto.midiaCabecalho,
+    cupomCodigo: dto.cupomCodigo === undefined ? tinha.cupomCodigo : dto.cupomCodigo,
+  };
+}
+
+const NOME_DO_ARQUIVO: Record<TipoDeMidia, string> = { image: 'a imagem', video: 'o vídeo', document: 'o documento' };
 
 @Injectable()
 export class CampanhaService {
@@ -665,7 +695,10 @@ export class CampanhaService {
     );
     // E o que o modelo pede além do texto: a mídia, o cupom, a oferta, a
     // variável do título. Faltando a origem de um deles, recusa aqui.
-    const envio = await this.envioDoModelo(contaId, modelo, dto.variavelCabecalho, Boolean(dto.destinatarios?.length));
+    const envio = await this.envioDoModelo(contaId, modelo, dto.variavelCabecalho, Boolean(dto.destinatarios?.length), {
+      midiaCabecalho: dto.midiaCabecalho ?? null,
+      cupomCodigo: dto.cupomCodigo ?? null,
+    });
 
     // Descanso entre campanhas: o número da conta é COPIADO para a campanha
     // agora — mudar o da conta depois não mexe em campanha já criada. Só para
@@ -829,17 +862,26 @@ export class CampanhaService {
    * cada coisa já resolvida — é o que fica em `campanha.envio`.
    *
    * A FORMA vem da Meta (`modelo.exige`): tem imagem no cabeçalho, em que
-   * posição está o botão do cupom, quantos cartões. Os VALORES vêm do modelo
-   * como foi criado no Regemcast: a mídia que o dono subiu, o código do cupom,
-   * as horas da oferta (decisões do dono, 01/10/2026). Modelo criado direto na
-   * Meta não deixou esses valores aqui — e a recusa diz isso, em vez de a
-   * campanha sair e a Meta recusar todas as mensagens.
+   * posição está o botão do cupom, quantos cartões. Os VALORES, nesta ordem:
+   *
+   * 1. o que a pessoa escolheu para ESTA campanha (arquivo do topo, cupom);
+   * 2. o modelo como foi criado no Regemcast: a mídia que o dono subiu, o
+   *    código do cupom, as horas da oferta (decisões do dono, 01/10/2026);
+   * 3. o arquivo de exemplo que a Meta guarda (`modelo.amostra`), puxado agora.
+   *    É o que faz o modelo que JÁ EXISTIA na conta do cliente, aprovado, servir
+   *    para disparo (pedido do dono, 28/11/2026; ERR-061).
+   *
+   * O cupom não usa o passo 3: o código de exemplo pode não ser o da promoção, e
+   * mandar o código errado para a base inteira não tem volta. Faltando a origem
+   * de um valor, a recusa diz qual e o que fazer, em vez de a campanha sair e a
+   * Meta recusar todas as mensagens.
    */
   private async envioDoModelo(
     contaId: string,
     modelo: ModeloDeMensagem,
     variavelCabecalho: VariavelDaLista | undefined,
     numerosDigitados: boolean,
+    escolhas: EscolhasDoEnvio,
   ): Promise<EnvioDaCampanha> {
     const pede = modelo.exige;
     if (pede.semSuporte.length) {
@@ -855,64 +897,101 @@ export class CampanhaService {
     const pedeMidiaOuCupom =
       (pede.cabecalho !== null && pede.cabecalho !== 'texto') || pede.cupomNoBotao !== null || pede.cartoes.length > 0;
     const local = pedeMidiaOuCupom || pede.oferta ? await this.modeloDoRegemcast(contaId, modelo) : null;
-    if (pedeMidiaOuCupom && !local) {
-      const oQue =
-        pede.cartoes.length > 0
-          ? 'é um carrossel'
-          : pede.cabecalho !== null && pede.cabecalho !== 'texto'
-            ? 'tem imagem, vídeo ou documento no cabeçalho'
-            : 'tem botão de copiar código';
-      throw new BadRequestException(
-        `O modelo "${modelo.nome}" ${oQue} e não foi criado pelo Regemcast, então não temos o que enviar no lugar. Crie o modelo em Modelos para disparar por aqui.`,
-      );
-    }
 
     if (pede.cabecalho === 'texto') {
       variavel = this.variavelDoTituloConferida(modelo, variavelCabecalho, numerosDigitados);
       plano.cabecalho = { tipo: 'texto', origem: variavel.origem, valor: variavel.valor };
     } else if (pede.cabecalho !== null) {
-      const midia = (local!.cabecalhoMidia ?? '').trim();
-      if (!midia || !(await this.midias.disponivelParaEnvio(contaId, midia))) {
-        throw new BadRequestException(
-          `O arquivo do cabeçalho do modelo "${modelo.nome}" não está mais disponível. Edite o modelo e envie o arquivo de novo.`,
-        );
-      }
-      plano.cabecalho = { tipo: pede.cabecalho, midia };
+      plano.cabecalho = await this.arquivoDoTopo(contaId, modelo, pede.cabecalho, local?.cabecalhoMidia ?? null, escolhas);
     }
 
     if (pede.oferta) plano.oferta = { horas: local?.ltoHoras ?? HORAS_DA_OFERTA_PADRAO };
 
     if (pede.cupomNoBotao !== null) {
-      const botoes = Array.isArray(local!.botoes) ? (local!.botoes as Array<{ tipo?: string; texto?: string }>) : [];
-      const codigo = (botoes.find((b) => b?.tipo === 'COPY_CODE')?.texto ?? '').trim();
+      const botoes = Array.isArray(local?.botoes) ? (local.botoes as Array<{ tipo?: string; texto?: string }>) : [];
+      const digitado = (escolhas.cupomCodigo ?? '').trim();
+      const codigo = digitado || (botoes.find((b) => b?.tipo === 'COPY_CODE')?.texto ?? '').trim();
       if (!codigo) {
         throw new BadRequestException(
-          `O modelo "${modelo.nome}" tem botão de copiar código, mas o código não está no modelo. Edite o modelo e preencha o código.`,
+          local
+            ? `O modelo "${modelo.nome}" tem botão de copiar código, mas o código não está no modelo. Edite o modelo e preencha o código.`
+            : `O modelo "${modelo.nome}" tem botão de copiar código e veio da sua conta da Meta. Informe o código do cupom desta campanha.`,
         );
       }
-      plano.cupom = { indice: pede.cupomNoBotao, codigo };
+      plano.cupom = { indice: pede.cupomNoBotao, codigo, ...(digitado ? { escolhido: true as const } : {}) };
     }
 
     if (pede.cartoes.length) {
-      const cartoes = Array.isArray(local!.cartoes) ? (local!.cartoes as Array<{ imagem?: string }>) : [];
-      if (cartoes.length !== pede.cartoes.length) {
+      const cartoes = Array.isArray(local?.cartoes) ? (local.cartoes as Array<{ imagem?: string }>) : [];
+      if (local && cartoes.length !== pede.cartoes.length) {
         throw new BadRequestException(
           `O carrossel "${modelo.nome}" tem ${pede.cartoes.length} cartões na Meta e ${cartoes.length} aqui. Abra o modelo e salve de novo antes de disparar.`,
         );
       }
       plano.cartoes = [];
+      // Um de cada vez: cada arquivo puxado abre a sua transação, e dez juntos tomariam o pool.
       for (let i = 0; i < pede.cartoes.length; i++) {
-        const midia = (cartoes[i]?.imagem ?? '').trim();
-        if (!midia || !(await this.midias.disponivelParaEnvio(contaId, midia))) {
+        const { tipo, respostas } = pede.cartoes[i]!;
+        const guardada = (cartoes[i]?.imagem ?? '').trim();
+        const midia =
+          guardada && (await this.midias.disponivelParaEnvio(contaId, guardada))
+            ? guardada
+            : await this.puxarAmostra(contaId, modelo.amostra?.cartoes[i], tipo, `${modelo.nome}-cartao-${i + 1}`);
+        if (!midia) {
           throw new BadRequestException(
-            `A imagem do cartão ${i + 1} do carrossel "${modelo.nome}" não está mais disponível. Edite o modelo e envie a imagem de novo.`,
+            local
+              ? `A imagem do cartão ${i + 1} do carrossel "${modelo.nome}" não está mais disponível. Edite o modelo e envie a imagem de novo.`
+              : `A Meta não entregou o arquivo do cartão ${i + 1} do carrossel "${modelo.nome}". Crie o carrossel em Modelos para disparar por aqui.`,
           );
         }
-        plano.cartoes.push({ tipo: pede.cartoes[i]!.tipo, midia, respostas: pede.cartoes[i]!.respostas });
+        plano.cartoes.push({ tipo, midia, respostas });
       }
     }
 
     return { plano, variavelCabecalho: variavel };
+  }
+
+  /** O arquivo do topo: o escolhido na campanha, o do modelo no Regemcast, ou o exemplo que a Meta guarda. */
+  private async arquivoDoTopo(
+    contaId: string,
+    modelo: ModeloDeMensagem,
+    tipo: TipoDeMidia,
+    doRegemcast: string | null,
+    escolhas: EscolhasDoEnvio,
+  ): Promise<NonNullable<PlanoDeEnvio['cabecalho']>> {
+    const escolhida = (escolhas.midiaCabecalho ?? '').trim();
+    if (escolhida) {
+      if (!(await this.midias.disponivelParaEnvio(contaId, escolhida))) {
+        throw new BadRequestException('O arquivo escolhido para o topo da mensagem não está mais disponível. Escolha de novo.');
+      }
+      const id = escolhida.slice(PREFIXO_MIDIA.length);
+      const formato = (await this.midias.formatosDe(contaId, [id])).get(id);
+      if (formato !== tipo.toUpperCase()) {
+        throw new BadRequestException(
+          `O modelo "${modelo.nome}" leva ${NOME_DO_ARQUIVO[tipo]} no topo, e o arquivo escolhido é de outro tipo. Escolha de novo.`,
+        );
+      }
+      return { tipo, midia: escolhida, escolhida: true };
+    }
+
+    const guardada = (doRegemcast ?? '').trim();
+    if (guardada && (await this.midias.disponivelParaEnvio(contaId, guardada))) return { tipo, midia: guardada };
+
+    const puxada = await this.puxarAmostra(contaId, modelo.amostra?.cabecalho, tipo, modelo.nome);
+    if (puxada) return { tipo, midia: puxada };
+
+    throw new BadRequestException(
+      `Não temos ${NOME_DO_ARQUIVO[tipo]} que vai no topo do modelo "${modelo.nome}", e a Meta não entregou o arquivo de exemplo. Escolha o arquivo nesta campanha para disparar.`,
+    );
+  }
+
+  private async puxarAmostra(
+    contaId: string,
+    endereco: string | null | undefined,
+    tipo: TipoDeMidia,
+    nome: string,
+  ): Promise<string | null> {
+    return endereco ? this.midias.puxarDaMeta(contaId, endereco, tipo, nome) : null;
   }
 
   /**
@@ -1219,7 +1298,9 @@ export class CampanhaService {
         dto.daBase ||
         dto.destinatarios?.length ||
         dto.variaveisLista ||
-        dto.variavelCabecalho,
+        dto.variavelCabecalho ||
+        dto.midiaCabecalho !== undefined ||
+        dto.cupomCodigo !== undefined,
     );
     if (mexeNoConteudo && alvo.status !== 'rascunho') {
       throw new BadRequestException(
@@ -1271,6 +1352,9 @@ export class CampanhaService {
         modelo,
         dto.variavelCabecalho ?? (antes as VariavelDaLista | null) ?? undefined,
         trocaPublico ? Boolean(dto.destinatarios?.length) : alvo.publicoOrigem === 'numeros',
+        // O que a pessoa escolheu para ESTA campanha fica, se o pedido não falar dele (o app não manda estes
+        // campos) e o modelo for o mesmo. Trocou o modelo, o arquivo e o cupom do outro não valem.
+        escolhasDaEdicao(dto, modelo.id === alvo.modeloId ? lerPlano(alvo.envio) : null),
       );
       const depois = envio.variavelCabecalho;
       const tituloMudou = (antes?.origem ?? null) !== (depois?.origem ?? null) || (antes?.valor ?? null) !== (depois?.valor ?? null);
@@ -2838,6 +2922,7 @@ export class CampanhaService {
           ? comLinkDoPagamento(erroParaTela(traduzirErroMeta(c.pausaErroCodigo, c.pausaErroMeta)), pagamentoUrl)
           : null,
       variavelCabecalho: variavelDoTitulo(lerPlano(c.envio)),
+      ...escolhasDoPlano(lerPlano(c.envio)),
       criadoEm: c.criadoEm,
       iniciadaEm: c.iniciadaEm,
       concluidaEm: c.concluidaEm,

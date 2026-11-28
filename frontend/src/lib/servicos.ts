@@ -662,6 +662,15 @@ export const midia = {
     if (/^https?:\/\//i.test(referencia)) return referencia;
     return null;
   },
+
+  /**
+   * O endereço do arquivo do topo de um modelo da lista: o que a pessoa subiu
+   * aqui, senão o exemplo que a Meta guarda. A mesma ordem do disparo.
+   */
+  doTopoDoModelo: (modelo: ModeloDeMensagem): string | null => {
+    const nosso = modelo.noRegemcast?.cabecalhoMidia;
+    return (nosso ? midia.endereco(nosso) : null) ?? modelo.amostra?.cabecalho ?? null;
+  },
 };
 
 // ------------------------------------------------------------- distribuição

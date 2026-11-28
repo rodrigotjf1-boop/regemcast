@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 
 import { AjustarVideo } from '@/components/app/ajustar-video';
+import { ImagemDoArquivo } from '@/components/app/arquivo-visivel';
 import { PreviaWhatsapp } from '@/components/app/previa-whatsapp';
 import { Alerta } from '@/components/ui/alerta';
 import { Button } from '@/components/ui/button';
@@ -1004,8 +1005,7 @@ function SeletorDeMidia({
           {/* Miniatura: confirmar que é a foto certa antes de seguir. */}
           <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-superficie-2 text-lg">
             {valor && formato === 'IMAGE' && endereco ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={endereco} alt="" className="h-full w-full object-cover" />
+              <ImagemDoArquivo endereco={endereco} seFalhar={<span aria-hidden>🖼</span>} />
             ) : (
               <span aria-hidden>{formato === 'IMAGE' ? '🖼' : formato === 'VIDEO' ? '▶' : '📄'}</span>
             )}
