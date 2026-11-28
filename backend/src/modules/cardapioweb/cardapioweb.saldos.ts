@@ -6,14 +6,28 @@
  *   celular, por igualdade de telefone (índice único da conta).
  * - `bloquearClientes`: quem desligou o WhatsApp no Cardápio Web entra (ou
  *   passa a estar) descadastrado — nunca desfaz um descadastro.
+ * - `acrescentarClientes`: cliente da loja que ainda não está na base entra,
+ *   pelas regras da importação (a busca de pedidos e a leitura das 4h).
  * - `proximaLeituraSql`: 4h da manhã no fuso da conta.
  */
 import { sql, type SQL } from 'drizzle-orm';
 
 import { emPartes } from '../../common/em-partes';
+import { gemeoDoCelular } from '../../common/telefone';
 import type { Db } from '../../db/contexto';
-import { bloquearContatos } from '../contato/compras';
-import type { SaldoDeCashback } from './cardapioweb.regras';
+import { acharContato, bloquearContatos, contatosPorTelefone } from '../contato/compras';
+import { gravarExtras } from '../contato/extras';
+import type { Decisao, SaldoDeCashback } from './cardapioweb.regras';
+
+/** Cliente do Cardápio Web com o WhatsApp liberado lá (`decidir` → `contato`). */
+type Liberado = Extract<Decisao, { tipo: 'contato' }>;
+
+/** O que a integração da loja diz de onde o contato novo entra. */
+interface DaLoja {
+  lojaNome: string | null;
+  importacaoId: string | null;
+  listaId: string | null;
+}
 
 /** A leitura diária sai às 4h, no fuso da conta: a loja fechada, a campanha do dia com o saldo da madrugada. */
 const HORA_DA_LEITURA = '04:00';
@@ -99,6 +113,70 @@ export function bloquearClientes(
   agora: Date,
 ): Promise<void> {
   return bloquearContatos(db, contaId, bloqueados, importacaoId, agora, 'cardapioweb');
+}
+
+/**
+ * Cliente da loja que ainda não está na base entra pelas MESMAS regras da
+ * importação: contato com a evidência (a declaração do dono vem antes — quem
+ * chama confere), o e-mail e o aniversário, e a lista "Clientes Cardápio Web".
+ * Dois caminhos usam: a busca de pedidos (o cliente do pedido) e a leitura das
+ * 4h (quem se cadastrou na loja depois da importação, ERR-062).
+ *
+ * Quem já está na base não é tocado — na mesma forma do celular OU na outra
+ * (com e sem o 9): a mesma pessoa não ganha uma segunda linha (V5). Isso vale
+ * também para quem pediu para sair ou para apagar os dados: o número continua
+ * na base, bloqueado, e não volta. Devolve quantos entraram.
+ */
+export async function acrescentarClientes(
+  db: Db,
+  contaId: string,
+  loja: DaLoja,
+  liberados: readonly Liberado[],
+  comoChegou: string,
+  agora: Date,
+): Promise<number> {
+  if (!liberados.length) return 0;
+  const naBase = await contatosPorTelefone(db, contaId, liberados.map((c) => c.telefone));
+  const novos = liberados.filter((c) => !acharContato(naBase, c.telefone));
+  const dia = (d: Date) => d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const nome = loja.lojaNome ?? 'loja';
+
+  let entraram = 0;
+  for (const parte of emPartes(novos, 500)) {
+    const r = await db.execute(sql`
+      insert into contato (conta_id, telefone_e164, nome, email, consentimento_origem, consentimento_em, consentimento_evidencia, importacao_id)
+      values ${sql.join(
+        parte.map((c) => {
+          const desde = c.desde && !Number.isNaN(new Date(c.desde).getTime()) ? ` desde ${dia(new Date(c.desde))}` : '';
+          const evidencia =
+            `Cliente da loja "${nome}" no Cardápio Web${desde}, com WhatsApp liberado lá. ${comoChegou} em ${dia(agora)}, ` +
+            'com a declaração de consentimento do dono da conta.';
+          return sql`(${contaId}, ${c.telefone}, ${c.nome}, ${c.email}, 'api', ${agora}, ${evidencia}, ${loja.importacaoId})`;
+        }),
+        sql`, `,
+      )}
+      on conflict (conta_id, telefone_e164) do nothing
+      returning id
+    `);
+    entraram += r.rowCount ?? 0;
+  }
+  // O aniversário (o e-mail já foi no insert): só preenche o que está vazio.
+  await gravarExtras(db, contaId, novos.map((c) => ({ telefone: c.telefone, dataNascimento: c.dataNascimento })), 'cardapioweb');
+
+  // Na lista entram os liberados que podem receber — inclusive quem já estava na base, em qualquer forma do celular.
+  if (loja.listaId) {
+    const formas = [...new Set(liberados.flatMap((c) => [c.telefone, gemeoDoCelular(c.telefone)]).filter((t): t is string => Boolean(t)))];
+    for (const parte of emPartes(formas, 500)) {
+      await db.execute(sql`
+        insert into contato_lista_item (conta_id, lista_id, contato_id)
+        select conta_id, ${loja.listaId}, id from contato
+         where conta_id = ${contaId} and opt_out = false
+           and telefone_e164 in (${sql.join(parte.map((t) => sql`${t}`), sql`, `)})
+        on conflict do nothing
+      `);
+    }
+  }
+  return entraram;
 }
 
 /** A próxima leitura diária: 4h no fuso da conta, a pelo menos 6 h de agora. */

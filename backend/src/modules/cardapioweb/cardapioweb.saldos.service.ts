@@ -8,7 +8,10 @@
  * mesma regra da importação.
  *
  * Só para loja que já importou os clientes: é essa base que a leitura mantém
- * em dia. Não traz cliente novo (isso é da importação e da busca de pedidos).
+ * em dia. E traz o cliente NOVO — quem se cadastrou na loja depois da
+ * importação e ainda não comprou por um canal da loja (a busca de pedidos só
+ * acha quem comprou): entra pelas regras da importação, com a declaração do
+ * dono que a importação gravou (ERR-062).
  *
  * Ritmo: até 5 páginas por passo, com 1,2 s entre uma e outra — umas 50
  * consultas por minuto, metade do que a API permite por loja (300 a cada 3
@@ -33,7 +36,7 @@ import { cashbackValido, hojeDaConta } from '../contato/cashback';
 import { decifrarToken } from '../meta/cripto';
 import { CardapiowebCliente, ErroCardapioWeb, type Credencial } from './cardapioweb.cliente';
 import { cadastrosDaPagina, saldosDaPagina, separarPagina, type ClienteCardapioWeb } from './cardapioweb.regras';
-import { bloquearClientes, gravarCadastros, gravarSaldos, proximaLeituraSql } from './cardapioweb.saldos';
+import { acrescentarClientes, bloquearClientes, gravarCadastros, gravarSaldos, proximaLeituraSql } from './cardapioweb.saldos';
 
 const PAGINAS_POR_PASSO = 5;
 const PAUSA_ENTRE_PAGINAS_MS = 1_200;
@@ -105,7 +108,7 @@ export class SaldosCardapiowebService {
     }
   }
 
-  /** Uma página = uma transação curta: saldos, bloqueios e o ponto em que parou. */
+  /** Uma página = uma transação curta: clientes novos, saldos, bloqueios e o ponto em que parou. */
   private async gravarPagina(
     contaId: string,
     l: Linha,
@@ -114,16 +117,33 @@ export class SaldosCardapiowebService {
     clientes: ClienteCardapioWeb[],
   ): Promise<void> {
     const agora = new Date();
-    await this.ctx.comConta(contaId, async (db) => {
+    const { contatos, bloqueados } = separarPagina(clientes);
+    const novos = await this.ctx.comConta(contaId, async (db) => {
+      // Quem a loja ganhou depois da importação. Sem a declaração do dono, ninguém entra (como na busca de pedidos).
+      const entraram = l.consentimentoEm
+        ? await acrescentarClientes(db, contaId, l, contatos, 'Entrou pela leitura diária da lista de clientes', agora)
+        : 0;
       await gravarSaldos(db, contaId, saldosDaPagina(clientes), agora);
       // A leitura das 4h passa por todos: preenche a data do cadastro de quem já estava na base.
       await gravarCadastros(db, contaId, cadastrosDaPagina(clientes, agora));
-      await bloquearClientes(db, contaId, separarPagina(clientes).bloqueados, l.importacaoId, agora);
+      await bloquearClientes(db, contaId, bloqueados, l.importacaoId, agora);
       await db
         .update(integracaoCardapioweb)
         .set({ saldosPagina: pagina, saldosIniciadaEm: inicio, saldosErro: null, saldosAtualizadoEm: agora })
         .where(eq(integracaoCardapioweb.contaId, contaId));
+      return entraram;
     });
+
+    if (novos > 0) {
+      this.log.log(`Cardápio Web: ${novos} cliente(s) novo(s) na base da conta ${contaId} (leitura diária, página ${pagina}).`);
+      await this.auditoria.registrarForaDeContexto({
+        contaId,
+        atorTipo: 'sistema',
+        acao: 'cardapioweb.clientes_novos',
+        entidade: 'integracao_cardapioweb',
+        detalhe: { loja: l.lojaNome, pagina, novos },
+      });
+    }
   }
 
   /** Fim da lista: sai o saldo de quem sumiu, e a próxima leitura fica para as 4h. */

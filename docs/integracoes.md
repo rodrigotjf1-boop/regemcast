@@ -41,6 +41,23 @@ na loja (`notifications_enabled`); quem desligou entra **descadastrado**, para o
 número não voltar por uma planilha depois. Quem já está na base mantém o
 cadastro que tinha.
 
+**Depois da importação, o cliente novo entra sozinho** (28/11/2026, ERR-062),
+pelas mesmas regras e com a declaração que a importação gravou
+(`acrescentarClientes`, em `cardapioweb.saldos.ts` — uma regra para os dois
+caminhos):
+
+- **quem pede** por um canal da loja: pela busca de pedidos, a cada 30 min;
+- **quem só se cadastrou** (ou só comprou num canal que a busca de pedidos não
+  lê): pela leitura de todo dia às 4h, que já passava pela lista inteira e
+  antes só atualizava o cashback e os descadastros.
+
+A mesma pessoa não ganha uma segunda linha: quem já está na base, com o
+celular com ou sem o 9, não é tocado (V5) — inclusive quem pediu para sair ou
+para apagar os dados (o número fica, bloqueado). Só o **Apagar de vez** (em
+Bloqueios) tira o número, e aí a pessoa volta na leitura seguinte se ainda
+estiver no Cardápio Web; a tela avisa. O cartão "Clientes" conta quantos
+entraram depois da importação.
+
 ### Compras (pedidos)
 
 Começam sozinhas ao fim da importação de clientes (ou pelo botão **Buscar
@@ -201,8 +218,8 @@ Decisão do dono em 25/09/2026; plano aprovado em 27/09/2026. As regras ficam em
   o último lido — limitação conhecida.
 - **Quem desligou o WhatsApp no Cardápio Web** depois da importação: a leitura
   diária descadastra (origem `cardapioweb`), como a importação. Só bloqueia,
-  nunca desbloqueia. Cliente novo não entra pela leitura — isso é da importação
-  e da busca de pedidos.
+  nunca desbloqueia. Cliente novo entra pela leitura (ver "Clientes", acima),
+  com a auditoria `cardapioweb.clientes_novos` por página.
 - **Desconectar**, ou trocar para a chave de outra loja, apaga o cashback da
   conta: sem a conexão, o saldo fica velho.
 - **Públicos:**

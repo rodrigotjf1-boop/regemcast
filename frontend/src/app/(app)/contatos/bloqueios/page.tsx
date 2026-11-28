@@ -179,7 +179,7 @@ export default function PaginaBloqueios() {
                           onClick={() => {
                             if (
                               !confirm(
-                                'Apagar tudo, inclusive o número?\n\nSem o número na lista, esta pessoa pode voltar numa importação futura e receber campanha de novo. Para atender um pedido de exclusão mantendo o bloqueio, use "Apagar dados".',
+                                'Apagar tudo, inclusive o número?\n\nSem o número na lista, esta pessoa pode voltar sozinha (a integração com o Cardápio Web ou com o Regem traz os clientes da loja todo dia) ou numa importação, e receber campanha de novo. Para atender um pedido de exclusão mantendo o bloqueio, use "Apagar dados".',
                               )
                             )
                               return;

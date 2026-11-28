@@ -68,6 +68,15 @@ export function ClientesCardapioWeb({
               na lista <strong>Clientes Cardápio Web</strong>.
             </p>
           )}
+          {sinc.status === 'concluida' && (
+            <p className="text-xs leading-relaxed text-tinta-suave">
+              {sinc.novosDepois
+                ? `Depois dela, ${formatarNumero(sinc.novosDepois)} ${sinc.novosDepois === 1 ? 'cliente novo entrou sozinho' : 'clientes novos entraram sozinhos'}. `
+                : ''}
+              Cliente novo da loja entra sozinho: quem pede, a cada 30 minutos, e quem só se cadastrou, na leitura de
+              todo dia às 4h.
+            </p>
+          )}
           {sinc.status === 'parada' && (
             <p className="text-sm leading-relaxed text-tinta-suave">
               Traga a base de clientes da loja. O histórico de compras vem junto.

@@ -883,7 +883,7 @@ void main() {
 
       await _tocar(t, find.byKey(const ValueKey('apagar-tudo-x1')));
       expect(
-        find.textContaining('pode voltar numa importação futura'),
+        find.textContaining('pode voltar sozinha'),
         findsOneWidget,
       );
       await _tocar(t, find.widgetWithText(FilledButton, 'Apagar tudo'));

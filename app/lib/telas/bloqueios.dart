@@ -153,7 +153,7 @@ class _TelaBloqueiosState extends ConsumerState<TelaBloqueios> {
       context,
       titulo: 'Apagar tudo, inclusive o número?',
       texto:
-          'Sem o número na lista, esta pessoa pode voltar numa importação futura e receber campanha de novo. Para atender um pedido de exclusão mantendo o bloqueio, use "Apagar dados".',
+          'Sem o número na lista, esta pessoa pode voltar sozinha (a integração com o Cardápio Web ou com o Regem traz os clientes da loja todo dia) ou numa importação, e receber campanha de novo. Para atender um pedido de exclusão mantendo o bloqueio, use "Apagar dados".',
       botao: 'Apagar tudo',
       perigo: true,
     );
