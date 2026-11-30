@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
 import type { UsuarioAutenticado } from '../../common/auth.guard';
@@ -35,6 +35,25 @@ export class CampanhaController {
   @HttpCode(HttpStatus.OK)
   previaDoPublico(@UsuarioAtual() usuario: UsuarioAutenticado, @Body() dto: PreviaDoPublicoDto) {
     return this.servico.previaDoPublico(usuario.contaId, dto);
+  }
+
+  /**
+   * As vendas depois de cada campanha da lista, na janela pedida (`?janela=3`,
+   * de 1 a 30 dias). Antes de `:id`: senão "conversao" seria lido como um id.
+   */
+  @Get('conversao')
+  conversaoDaLista(@UsuarioAtual() usuario: UsuarioAutenticado, @Query('janela') janela?: string) {
+    return this.servico.conversaoDaLista(usuario.contaId, janela);
+  }
+
+  /** As vendas depois de uma campanha: os totais, a curva dia a dia e o retorno sobre o custo na Meta. */
+  @Get(':id/conversao')
+  conversao(
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('janela') janela?: string,
+  ) {
+    return this.servico.conversao(usuario.contaId, id, janela);
   }
 
   @Get(':id')

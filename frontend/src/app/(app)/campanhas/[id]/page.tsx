@@ -15,6 +15,7 @@ import {
 } from '@/components/app/icones';
 import { ErroQueGuia } from '@/components/app/erro-que-guia';
 import { FormularioCampanha } from '@/components/app/formulario-campanha';
+import { ConversaoDaCampanha } from '@/components/app/conversao-da-campanha';
 import { CartaoDoCusto } from '@/components/app/custo-na-meta';
 import { AvisoDaSaude } from '@/components/app/saude-da-conta';
 import { BadgeCampanha, BadgeDestinatario, BarraStatus } from '@/components/app/status-campanha';
@@ -606,6 +607,9 @@ export default function PaginaCampanha() {
 
       {/* Quanto custa na Meta: a estimativa antes de disparar, o gasto depois. */}
       <CartaoDoCusto custo={campanha.custo} />
+
+      {/* Quanto a campanha vendeu: os pedidos de quem recebeu, com o retorno sobre o custo (plano de conversão, F1). */}
+      {campanha.status !== 'rascunho' && <ConversaoDaCampanha campanhaId={campanha.id} />}
 
       {/*
         Por que falhou, do motivo mais comum para o menos. Quem tem 300 falhas lê

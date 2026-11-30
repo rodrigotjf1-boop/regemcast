@@ -47,8 +47,13 @@ descrever('cadastro direto contra o Postgres (CADASTRO_ABERTO)', () => {
   let poolSuper: Pool;
   let auth: AuthService;
   const enviados: EmailParaEnviar[] = [];
-  /** CNPJs fictícios, um por teste: o índice único da conta vale para o banco inteiro. */
-  const cnpjNovo = () => `${Date.now()}${Math.floor(Math.random() * 90 + 10)}`.slice(-14).padStart(14, '1');
+  /**
+   * CNPJs fictícios, um por chamada: o índice único da conta vale para o banco inteiro. Um contador da rodada mais
+   * um prefixo sorteado por rodada — o relógio com 2 dígitos sorteados colidia dentro do mesmo milissegundo (ERR-063).
+   */
+  const prefixoDaRodada = String(randomUUID().replace(/\D/g, '').slice(0, 8)).padEnd(8, '7');
+  let sequencia = 0;
+  const cnpjNovo = () => `${prefixoDaRodada}${String(++sequencia).padStart(6, '0')}`;
   const emailNovo = () => `pessoa-${randomUUID().slice(0, 8)}@exemplo.test`;
   const codigoDoEmail = (para: string) => {
     // O e-mail escreve o código espaçado: "Código: 123 456".
@@ -149,12 +154,13 @@ descrever('cadastro direto contra o Postgres (CADASTRO_ABERTO)', () => {
   it('a última vaga: duas pessoas com o código na mão, só uma conta nasce', async () => {
     ambiente.listaEspera.tetoSemana = 1;
     const [a, b] = [emailNovo(), emailNovo()];
-    const [ca, cb] = [cnpjNovo(), cnpjNovo() + ''];
+    const [ca, cb] = [cnpjNovo(), cnpjNovo()];
+    expect(ca).not.toBe(cb);
     await auth.enviarCodigoCadastro(dados(a, ca));
-    await auth.enviarCodigoCadastro(dados(b, cb.slice(0, 13) + '9'));
+    await auth.enviarCodigoCadastro(dados(b, cb));
     const resultados = await Promise.allSettled([
       auth.cadastrar({ ...dados(a, ca), senha: SENHA, codigo: codigoDoEmail(a) }, META),
-      auth.cadastrar({ ...dados(b, cb.slice(0, 13) + '9'), senha: SENHA, codigo: codigoDoEmail(b) }, META),
+      auth.cadastrar({ ...dados(b, cb), senha: SENHA, codigo: codigoDoEmail(b) }, META),
     ]);
     expect(resultados.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     const recusa = resultados.find((r) => r.status === 'rejected') as PromiseRejectedResult;

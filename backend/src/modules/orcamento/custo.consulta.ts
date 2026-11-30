@@ -99,6 +99,62 @@ export async function custoDaCampanha(
 }
 
 /**
+ * O custo de VÁRIAS campanhas numa consulta só (a lista de campanhas com o
+ * retorno): a MESMA conta de `custoDaCampanha` — as mesmas colunas, a mesma
+ * situação de cada mensagem, a mesma tarifa —, agrupada também pela campanha. O
+ * teste com o banco compara as duas (V74).
+ */
+export async function custosDasCampanhas(
+  db: Executor,
+  contaId: string,
+  campanhas: ReadonlyArray<{ id: string; status: string; modeloCategoria: string | null }>,
+): Promise<Map<string, CustoParaTela>> {
+  const mapa = new Map<string, CustoParaTela>();
+  if (!campanhas.length) return mapa;
+  const { moeda, tarifas } = await moedaETarifas(db, contaId);
+  const hoje = hojeDaConta(contaId);
+  const lista = sql.join(
+    campanhas.map((c) => sql`(${c.id}::uuid, ${categoriaNaMeta(c.modeloCategoria)}::text)`),
+    sql`, `,
+  );
+
+  const r = (await db.execute(sql`
+    select d.campanha_id::text as campanha,
+           left(d.telefone_e164, ${PREFIXO}) as prefixo,
+           coalesce(d.tarifa_categoria, v.categoria) as categoria,
+           case when d.status in ('entregue', 'lida')
+                then to_char((coalesce(d.entregue_em, d.lida_em, d.enviada_em, now())
+                              at time zone (select timezone from conta where id = ${contaId}))::date, 'YYYY-MM-DD')
+                else to_char(${hoje}, 'YYYY-MM-DD')
+           end as dia,
+           case when d.status not in ('entregue', 'lida') then 'a_sair'
+                when d.tarifa_tipo is null then 'sem_aviso'
+                when d.tarifa_tipo = ${TARIFA_COBRADA} then 'cobrada'
+                else 'gratis'
+           end as situacao,
+           count(*)::int as quantas
+      from campanha_destinatario d
+      join (values ${lista}) as v(id, categoria) on v.id = d.campanha_id
+     where d.conta_id = ${contaId}
+       and (d.status in ('entregue', 'lida')
+            or (d.status in ('pendente', 'enviando', 'enviada')
+                and coalesce(d.tarifa_tipo, ${TARIFA_COBRADA}) = ${TARIFA_COBRADA}))
+     group by 1, 2, 3, 4, 5
+  `)) as { rows: Array<{ campanha: string; prefixo: string; categoria: string | null; dia: string; situacao: SituacaoDaMensagem; quantas: number }> };
+
+  const grupos = new Map<string, GrupoDeMensagens[]>();
+  for (const { campanha, ...l } of r.rows) {
+    const daCampanha = grupos.get(campanha) ?? [];
+    daCampanha.push({ ...l, quantas: Number(l.quantas) });
+    grupos.set(campanha, daCampanha);
+  }
+  for (const c of campanhas) {
+    mapa.set(c.id, custoParaTela(calcularCusto(grupos.get(c.id) ?? [], tarifas), moeda, faseDaCampanha(c.status)));
+  }
+  return mapa;
+}
+
+/**
  * O custo estimado de um público que ainda não virou campanha: todos os que
  * podem receber, pela categoria do modelo escolhido e a tarifa de hoje.
  *

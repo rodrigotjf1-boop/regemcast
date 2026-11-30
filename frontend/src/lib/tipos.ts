@@ -1255,6 +1255,56 @@ export interface EtapaCodigoLogin {
 }
 
 /** `POST /auth/convite/cnpj` — o que a Receita disse sobre o CNPJ. */
+/** A conversão de uma campanha em vendas (`GET /campanhas/:id/conversao` e a lista). Espelho de `conversao.regras.ts`. */
+export interface ResumoDaConversao {
+  janelaDias: number;
+  entregues: number;
+  compradores: number;
+  /** Compradores ÷ entregues (0 a 1). */
+  conversao: number | null;
+  pedidos: number;
+  faturamentoCentavos: number;
+  ticketMedioCentavos: number | null;
+  /** Mediana das horas entre a entrega e o primeiro pedido. */
+  horasAtePrimeiroPedido: number | null;
+  /** Pedidos da janela que foram para uma campanha mais nova. */
+  sobrepostos: number;
+  investido: { centavos: number | null; moeda: string | null; motivo: string | null };
+  roas: number | null;
+  roi: number | null;
+  /** A janela ainda conta até este instante. */
+  contandoAte: string | null;
+}
+
+export interface SituacaoDasVendas {
+  cardapioWeb: boolean;
+  fontes: Array<'cardapioweb' | 'regem'>;
+  atualizadasAte: string | null;
+}
+
+export interface DiaDaConversao {
+  dia: number;
+  pedidos: number;
+  faturamentoCentavos: number;
+  novosCompradores: number;
+  compradoresAcumulados: number;
+  pedidosAcumulados: number;
+  acumuladoCentavos: number;
+  roasAcumulado: number | null;
+  roiAcumulado: number | null;
+}
+
+export interface ConversaoDaCampanha extends ResumoDaConversao {
+  vendas: SituacaoDasVendas;
+  curva: DiaDaConversao[];
+}
+
+export interface ConversaoDasCampanhas {
+  janelaDias: number;
+  vendas: SituacaoDasVendas;
+  campanhas: Record<string, ResumoDaConversao>;
+}
+
 /** `GET /auth/cadastro` — o cadastro direto (CADASTRO_ABERTO) e a vaga da semana. */
 export interface SituacaoDoCadastro {
   aberto: boolean;
