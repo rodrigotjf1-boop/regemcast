@@ -27,7 +27,7 @@
  * recusa explícita em vez de timeout no meio.
  */
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { and, count, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 
 import { ligadaAoRegem } from '../../common/gratuidade-regem';
 import { paraCloudApi } from '../../common/telefone';
@@ -71,7 +71,7 @@ import { MetaService, MODELO_APROVADO, type ModeloDeMensagem } from '../meta/met
 import { ROTULO_DO_PAGAMENTO_NA_META } from '../meta/pagamento';
 import { SaudeService } from '../meta/saude.service';
 import { MidiaIndisponivel, MidiaService, PREFIXO_MIDIA } from '../midia/midia.service';
-import { custoDaCampanha, custoDoPublico } from '../orcamento/custo.consulta';
+import { custoDaCampanha, custoDoPublico, custosDasCampanhas } from '../orcamento/custo.consulta';
 import type { CustoParaTela } from '../orcamento/custo.regras';
 import { estadoDoOrcamento, folgaDoTeto, folgaParaACampanha, registrarAvisos } from '../orcamento/orcamento.consulta';
 import {
@@ -88,6 +88,14 @@ import { TelemetriaService } from '../telemetria/telemetria.service';
 import type { CriarCampanhaDto } from './dto/criar-campanha.dto';
 import type { EditarCampanhaDto } from './dto/editar-campanha.dto';
 import { conferirCashbackDaFila } from './cashback-da-fila';
+import {
+  curvaDaConversao,
+  situacaoDasVendas,
+  totaisDaConversao,
+  TOTAIS_ZERADOS,
+  type SituacaoDasVendas,
+} from './conversao.consulta';
+import { lerJanela, montarCurva, resumoDaConversao, type DiaDaCurva, type ResumoDaConversao } from './conversao.regras';
 import { decidir, momentoNoFuso, type RegraDeEnvio } from './janela';
 import { rotuloDoPublico, type OrigemDaCampanha } from './rotulo-do-publico';
 import {
@@ -636,6 +644,19 @@ function escolhasDaEdicao(dto: Partial<EscolhasDoEnvio>, antes: PlanoDeEnvio | n
 }
 
 const NOME_DO_ARQUIVO: Record<TipoDeMidia, string> = { image: 'a imagem', video: 'o vídeo', document: 'o documento' };
+
+/** A conversão de uma campanha (o detalhe): o resumo, a curva dia a dia e de onde vêm as vendas. */
+export interface ConversaoDaCampanha extends ResumoDaConversao {
+  vendas: SituacaoDasVendas;
+  curva: DiaDaCurva[];
+}
+
+/** A conversão das campanhas da lista, na mesma janela. */
+export interface ConversaoDasCampanhas {
+  janelaDias: number;
+  vendas: SituacaoDasVendas;
+  campanhas: Record<string, ResumoDaConversao>;
+}
 
 @Injectable()
 export class CampanhaService {
@@ -2679,6 +2700,48 @@ export class CampanhaService {
       .limit(100);
 
     return this.comContagens(linhas);
+  }
+
+  /**
+   * As vendas depois de UMA campanha (plano de conversão, F1): os totais na janela,
+   * a curva dia a dia e o retorno sobre o que a Meta cobrou. Rascunho não tem.
+   */
+  async conversao(contaId: string, campanhaId: string, janelaPedida: unknown): Promise<ConversaoDaCampanha> {
+    const janela = lerJanela(janelaPedida);
+    const c = await this.buscar(contaId, campanhaId);
+    if (c.status === 'rascunho') {
+      throw new BadRequestException('A campanha ainda não foi disparada: as vendas começam a contar depois da entrega.');
+    }
+    const custo = await custoDaCampanha(this.ctx.db, contaId, c);
+    const totais = (await totaisDaConversao(this.ctx.db, contaId, [c.id], janela)).get(c.id) ?? TOTAIS_ZERADOS;
+    const resumo = resumoDaConversao(janela, totais, custo);
+    return {
+      ...resumo,
+      vendas: await situacaoDasVendas(this.ctx.db, contaId),
+      curva: montarCurva(janela, await curvaDaConversao(this.ctx.db, contaId, c.id, janela), resumo.investido.centavos),
+    };
+  }
+
+  /**
+   * A conversão das campanhas da lista (as mesmas 100 mais recentes, sem
+   * rascunho), numa ida: os totais e o custo de todas em uma consulta cada.
+   */
+  async conversaoDaLista(contaId: string, janelaPedida: unknown): Promise<ConversaoDasCampanhas> {
+    const janela = lerJanela(janelaPedida);
+    const linhas = await this.ctx.db
+      .select({ id: campanha.id, status: campanha.status, modeloCategoria: campanha.modeloCategoria })
+      .from(campanha)
+      .where(and(eq(campanha.contaId, contaId), isNull(campanha.arquivadaEm), ne(campanha.status, 'rascunho')))
+      .orderBy(desc(campanha.criadoEm))
+      .limit(100);
+    const ids = linhas.map((l) => l.id);
+    const [totais, custos] = [
+      await totaisDaConversao(this.ctx.db, contaId, ids, janela),
+      await custosDasCampanhas(this.ctx.db, contaId, linhas),
+    ];
+    const campanhas: Record<string, ResumoDaConversao> = {};
+    for (const id of ids) campanhas[id] = resumoDaConversao(janela, totais.get(id) ?? TOTAIS_ZERADOS, custos.get(id) ?? null);
+    return { janelaDias: janela, vendas: await situacaoDasVendas(this.ctx.db, contaId), campanhas };
   }
 
   async detalhe(contaId: string, campanhaId: string): Promise<ResumoCampanha> {

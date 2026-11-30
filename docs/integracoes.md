@@ -120,6 +120,41 @@ Em **Contatos**, tudo conta só quem pode receber (sem descadastro), como o disp
   `contato.tipo_preferido`, migration 030), refeitos a cada sincronização junto
   com os totais; o resto é calculado na consulta.
 
+### Vendas depois da campanha (plano de conversão, F1 — sem migration)
+
+Plano aprovado pelo dono em 29/11/2026. No detalhe da campanha, o bloco
+"Vendas depois da campanha"; na lista, a linha "Vendas em 3 dias". Rotas:
+`GET /campanhas/:id/conversao?janela=N` e `GET /campanhas/conversao?janela=N`
+(as 100 campanhas da lista numa ida). Regras em `campanha/conversao.regras.ts`,
+consultas em `campanha/conversao.consulta.ts`.
+
+- **Quem conta:** cada ENTREGA da campanha (`entregue`/`lida`); a falha não
+  entra. O contato é achado pelo telefone nas duas formas do celular, por
+  igualdade (`lateral` com as duas formas); a mesma pessoa duas vezes na
+  campanha (com e sem o 9) conta uma.
+- **A janela** conta da entrega em blocos de **24 h** (o "1º dia" são as 24 h
+  depois de a mensagem chegar, não o dia do calendário). Botões: 1º dia, até 3,
+  até 5, até 10 dias, e **Personalizar** (1 a 30). Padrão: 3.
+- **Último toque:** o pedido vai para a campanha entregue mais recente antes
+  dele — também quando a nova foi para a outra forma do celular. O que caiu na
+  janela e foi para uma mais nova aparece como aviso (`sobrepostos`).
+- **Valor:** o `total` do pedido, como o Cardápio Web o define — inclui a taxa
+  de entrega e já desconta os descontos (doc "Consultar detalhes do pedido",
+  conferida em 29/11/2026). Pedido cancelado já sai da tabela `compra`. As
+  compras do Regem entram do mesmo jeito.
+- **Investido** = o que a Meta cobrou pela estimativa da tarifa
+  (`custoDaCampanha`; na lista, `custosDasCampanhas`, a mesma conta numa
+  consulta só, comparada no teste). **ROAS** = faturamento ÷ investido;
+  **ROI** = (faturamento − investido) ÷ investido — sobre o faturamento, não o
+  lucro. Moeda da Meta diferente de BRL, sem tarifa ou sem cobrança: o retorno
+  não aparece e a tela diz o motivo.
+- **Selo** "Vendas do Cardápio Web" (ou do Regem); sem integração de vendas, a
+  tela manda ligar em Integrações. A janela ainda aberta e a hora da última
+  leitura dos pedidos (a cada 30 min) aparecem.
+- **Próximas fases** (o plano): F2 públicos pela conversão no "Montar com
+  regras"; F3 dicas de intervalo antes de disparar; F4 cupom e origem do link
+  (migration); F5 grupo de controle; F6 resultados do período.
+
 ### Hábitos de compra (Fase 4B, migration 032)
 
 Regras em `contato/habitos.ts`. A migration 032 preencheu quem já tinha compras

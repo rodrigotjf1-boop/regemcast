@@ -21,9 +21,10 @@ import { EstadoErro } from '@/components/ui/estado-erro';
 import { mensagemDoErro } from '@/lib/api';
 import { nomeDoAplicativo } from '@/lib/aplicativo';
 import { nomeDaCategoria } from '@/lib/categorias';
-import { formatarData, formatarNumero } from '@/lib/formato';
+import { JANELA_PADRAO, textoDoRoas } from '@/lib/conversao';
+import { formatarData, formatarNumero, formatarReais } from '@/lib/formato';
 import { campanhas } from '@/lib/servicos';
-import type { ResumoCampanha } from '@/lib/tipos';
+import type { ConversaoDasCampanhas, ResumoCampanha, ResumoDaConversao } from '@/lib/tipos';
 
 /**
  * Campanhas.
@@ -41,6 +42,8 @@ import type { ResumoCampanha } from '@/lib/tipos';
 
 export default function PaginaCampanhas() {
   const [lista, setLista] = useState<ResumoCampanha[] | null>(null);
+  /** As vendas de cada campanha na janela padrão. Falhar aqui não esconde a lista: o cartão só fica sem a linha. */
+  const [conversao, setConversao] = useState<ConversaoDasCampanhas | null>(null);
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(true);
   const [montando, setMontando] = useState(false);
@@ -50,6 +53,10 @@ export default function PaginaCampanhas() {
     setErro('');
     try {
       setLista(await campanhas.listar());
+      campanhas
+        .conversaoDaLista(JANELA_PADRAO)
+        .then(setConversao)
+        .catch(() => setConversao(null));
     } catch (e) {
       setErro(mensagemDoErro(e));
       setLista(null);
@@ -137,7 +144,14 @@ export default function PaginaCampanhas() {
         <ul className="escalonado grid grid-cols-1 gap-4 lg:grid-cols-2">
           {lista.map((c) => (
             <li key={c.id}>
-              <CartaoCampanha campanha={c} />
+              <CartaoCampanha
+                campanha={c}
+                vendas={
+                  conversao && (conversao.vendas.cardapioWeb || conversao.vendas.fontes.length > 0)
+                    ? (conversao.campanhas[c.id] ?? null)
+                    : null
+                }
+              />
             </li>
           ))}
         </ul>
@@ -146,7 +160,7 @@ export default function PaginaCampanhas() {
   );
 }
 
-function CartaoCampanha({ campanha }: { campanha: ResumoCampanha }) {
+function CartaoCampanha({ campanha, vendas }: { campanha: ResumoCampanha; vendas: ResumoDaConversao | null }) {
   const lidas = campanha.porStatus.lida ?? 0;
   const entregues = (campanha.porStatus.entregue ?? 0) + lidas;
   const falhas = campanha.porStatus.falhou ?? 0;
@@ -214,6 +228,15 @@ function CartaoCampanha({ campanha }: { campanha: ResumoCampanha }) {
           </dd>
         </div>
       </dl>
+
+      {/* As vendas na janela padrão: só com integração de vendas e com mensagem entregue. */}
+      {vendas && vendas.entregues > 0 ? (
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-tinta-suave">
+          <span>Vendas em {JANELA_PADRAO} dias:</span>
+          <span className="numerico font-semibold text-tinta">{formatarReais(vendas.faturamentoCentavos)}</span>
+          {vendas.roas !== null ? <span>· retorno {textoDoRoas(vendas.roas)}</span> : null}
+        </p>
+      ) : null}
 
       <div className="mt-auto flex items-end justify-between gap-3">
         <BarraStatus porStatus={campanha.porStatus} total={campanha.total} className="min-w-0 flex-1" />
