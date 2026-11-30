@@ -15,7 +15,7 @@ import { ContextoDb } from '../../db/contexto';
 import { publicoSalvo } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { CriarPublicoSalvoDto, EditarPublicoSalvoDto } from './dto/regra-do-publico.dto';
-import { contextoDasRegras } from './origem-do-publico';
+import { campanhasDasRegras, contextoDasRegras, exigirCampanhasDasRegras } from './origem-do-publico';
 import {
   CAMPOS,
   MAX_REGRAS,
@@ -102,6 +102,7 @@ export class PublicoSalvoService {
   async criar(contaId: string, usuarioId: string, dto: CriarPublicoSalvoDto): Promise<PublicoSalvoParaTela> {
     const nome = nomeLimpo(dto.nome);
     const regras = regrasConferidas(dto.regras);
+    await exigirCampanhasDasRegras(this.ctx.db, contaId, regras);
     await this.conferirNomeLivre(contaId, nome, null);
     await this.conferirEspaco(contaId);
     const criado = await this.inserir(contaId, usuarioId, nome, regras);
@@ -122,6 +123,7 @@ export class PublicoSalvoService {
     // Ausente = mantém.
     const nome = dto.nome === undefined ? atual.nome : nomeLimpo(dto.nome);
     const regras = dto.regras === undefined ? null : regrasConferidas(dto.regras);
+    if (regras) await exigirCampanhasDasRegras(this.ctx.db, contaId, regras);
     if (nome !== atual.nome) await this.conferirNomeLivre(contaId, nome, id);
     let editado: Linha | undefined;
     try {
@@ -256,7 +258,20 @@ export class PublicoSalvoService {
    */
   private async paraTela(contaId: string, linhas: Linha[]): Promise<PublicoSalvoParaTela[]> {
     if (!linhas.length) return [];
-    const conferidas = linhas.map((l) => ({ linha: l, v: validarRegras(l.regras) }));
+    const lidas = linhas.map((l) => ({ linha: l, v: validarRegras(l.regras) }));
+    // As campanhas citadas pelas regras da conversão, numa ida só: o nome para a frase e a que não vale mais.
+    const { nomes: nomesDasCampanhas } = await campanhasDasRegras(
+      this.ctx.db,
+      contaId,
+      lidas.flatMap((c) => ('regras' in c.v ? c.v.regras : [])),
+    );
+    const conferidas = lidas.map(({ linha, v }) => {
+      if ('erro' in v) return { linha, v };
+      const sem = v.regras.findIndex((r) => r.campanha && !nomesDasCampanhas.has(r.campanha));
+      return sem < 0
+        ? { linha, v }
+        : { linha, v: { erro: `Regra ${sem + 1}: a campanha escolhida não está mais entre as campanhas já disparadas` } };
+    });
     const validas = conferidas.filter((c): c is { linha: Linha; v: { regras: RegraDoPublico[] } } => 'regras' in c.v);
 
     const totais = new Map<string, number>();
@@ -295,7 +310,7 @@ export class PublicoSalvoService {
         id: linha.id,
         nome: linha.nome,
         regras,
-        resumo: regras.map(descreverRegra),
+        resumo: regras.map((r) => descreverRegra(r, nomesDasCampanhas)),
         total: 'regras' in v ? (totais.get(linha.id) ?? 0) : null,
         problema: 'erro' in v ? `Uma regra não vale mais (${v.erro}). Edite as regras para usar este público.` : null,
         usos: usos.get(linha.id) ?? { campanhas: 0, ultimaEm: null },

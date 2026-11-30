@@ -1,9 +1,10 @@
 'use client';
 
 import { IconeFechar } from '@/components/app/icones';
+import { EscopoDaRegra } from '@/components/app/regras/escopo-da-regra';
 import type { OpcoesDaBase } from '@/components/app/regras/use-catalogo-das-regras';
 import { Input, Select } from '@/components/ui/input';
-import { campoDe, trocarCampo, type RegraNaTela } from '@/lib/regras-do-publico';
+import { JANELAS_DA_CONVERSAO, campoDe, trocarCampo, type RegraNaTela } from '@/lib/regras-do-publico';
 import type { CampoDaRegra, CatalogoDasRegras } from '@/lib/tipos';
 
 /** Os campos do catálogo agrupados como o servidor manda (Compras, Aniversário…), na ordem dele. */
@@ -64,7 +65,11 @@ export function LinhaDaRegra({
   const opcoes = campo && tipo === 'lista' ? opcoesDoCampo(campo, opcoesDaBase) : null;
   // O valor gravado que não está mais entre as opções (um bairro que sumiu das compras) continua escolhível.
   const valorForaDaLista = opcoes !== null && regra.valor !== '' && !opcoes.some((o) => o.valor === regra.valor);
-  const unidade = tipo === 'dias' ? ' (em dias)' : tipo === 'reais' ? ' (em reais)' : '';
+  const emDias = tipo === 'dias' || tipo === 'recebeu' || tipo === 'janela';
+  const unidade = emDias ? ' (em dias)' : tipo === 'reais' ? ' (em reais)' : '';
+  // Conversão: a janela vai de 1 a 30 dias e o período de 1 a 365 (o servidor confere igual).
+  const minimo = tipo === 'data' ? undefined : tipo === 'recebeu' || tipo === 'janela' ? 1 : 0;
+  const maximo = tipo === 'janela' ? 30 : tipo === 'recebeu' ? 365 : undefined;
 
   return (
     <div className="space-y-1">
@@ -148,7 +153,8 @@ export function LinhaDaRegra({
               id={`${base}-valor`}
               type={tipo === 'data' ? 'date' : 'number'}
               inputMode={tipo === 'reais' ? 'decimal' : tipo === 'data' ? undefined : 'numeric'}
-              min={tipo === 'data' ? undefined : 0}
+              min={minimo}
+              max={maximo}
               step={tipo === 'reais' ? '0.01' : tipo === 'data' ? undefined : 1}
               placeholder={tipo === 'data' ? undefined : 'Informe um valor'}
               value={regra.valor}
@@ -156,7 +162,7 @@ export function LinhaDaRegra({
               className="numerico"
             />
           )}
-          {tipo === 'dias' && (
+          {emDias && (
             <span aria-hidden="true" className="shrink-0 text-sm text-tinta-suave">
               dias
             </span>
@@ -172,6 +178,30 @@ export function LinhaDaRegra({
           <IconeFechar className="h-4 w-4" />
         </button>
       </div>
+      {tipo === 'janela' && (
+        <div className="flex flex-wrap items-center gap-2 px-1" role="group" aria-label={`Atalhos da janela da regra ${numero}`}>
+          {JANELAS_DA_CONVERSAO.map((d) => {
+            const ativo = regra.valor.trim() === String(d);
+            return (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={ativo}
+                onClick={() => aoMudar({ ...regra, valor: String(d) })}
+                className={
+                  'min-h-9 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acento ' +
+                  (ativo ? 'border-transparent bg-acento text-acento-contraste' : 'border-borda bg-superficie text-tinta-suave hover:border-acento')
+                }
+              >
+                {d === 1 ? '1º dia' : `Até ${d} dias`}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {campo?.escopo && (
+        <EscopoDaRegra regra={regra} numero={numero} base={base} campanhas={opcoesDaBase.campanhas} aoMudar={aoMudar} />
+      )}
       {campo?.ajuda && <p className="px-1 text-xs text-tinta-suave">{campo.ajuda}</p>}
     </div>
   );

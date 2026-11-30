@@ -14,11 +14,21 @@
  * tem o dado; as outras comparações, não — quem nunca comprou não entra em
  * "dias desde o último pedido > 45". A exceção é a última campanha: quem nunca
  * recebeu conta como há muito tempo.
+ *
+ * O grupo "Conversão (Cardápio Web)" (plano de conversão, F2) usa a MESMA conta
+ * do bloco "Vendas depois da campanha" (F1, `campanha/conversao.consulta.ts`):
+ * a primeira entrega de cada campanha, a janela em blocos de 24 h desde a
+ * entrega, e o último toque — o pedido que teve outra campanha entregue no meio
+ * vai para a outra. Assim "Comprou em até 3 dias depois da campanha X" dá o
+ * mesmo número que o "Compraram" do detalhe da campanha X. Cada regra do grupo
+ * leva o seu escopo: as campanhas dos últimos N dias (`periodo`) ou uma
+ * campanha só (`campanha`).
  */
 import { sql, type SQL } from 'drizzle-orm';
 
 import { ESTADOS, dddsDaUf } from '../../common/ddd';
 import { gemeoEmSql } from '../../common/telefone-sql';
+import { JANELA_MAXIMA } from '../campanha/conversao.regras';
 import { cashbackValido } from './cashback';
 import { PERIODOS } from './habitos';
 import { TAMANHO_MAXIMO_BAIRRO, TAMANHO_MAXIMO_PRODUTO } from './publicos';
@@ -35,10 +45,21 @@ export const MAX_REGRAS = 10;
 export const COMPARACOES = ['=', '!=', '>', '<', '>=', '<='] as const;
 export type Comparacao = (typeof COMPARACOES)[number];
 
-export type TipoDoCampo = 'numero' | 'reais' | 'dias' | 'data' | 'lista';
+/**
+ * `recebeu`: sim/não + o número de dias ("nos últimos 60 dias"). `janela`:
+ * sim/não + a janela em dias ("em até 3 dias", de 1 a 30).
+ */
+export type TipoDoCampo = 'numero' | 'reais' | 'dias' | 'data' | 'lista' | 'recebeu' | 'janela';
 
 /** Quem nunca recebeu campanha conta como há muito tempo: 100 mil dias. */
 export const DIAS_DE_QUEM_NUNCA_RECEBEU = 100_000;
+
+/** Conversão: as campanhas dos últimos 60 dias, se a regra não diz outra coisa. */
+export const PERIODO_PADRAO = 60;
+/** Conversão: o período vai até um ano. */
+export const PERIODO_MAXIMO = 365;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface Opcao {
   valor: string;
@@ -54,8 +75,13 @@ export interface DefinicaoDoCampo {
   opcoes?: Opcao[];
   /** Lista que a tela carrega da base (bairros, produtos): texto livre, conferido só no tamanho. */
   opcoesDe?: 'bairros' | 'produtos';
+  /** Conversão: a regra leva de quais campanhas (as dos últimos N dias, ou uma só). */
+  escopo?: boolean;
   ajuda?: string;
 }
+
+/** O grupo dos campos da conversão: o nome diz de onde vêm as vendas. */
+export const GRUPO_DA_CONVERSAO = 'Conversão (Cardápio Web)';
 
 const NOMES_DOS_PERFIS = descreverSegmentos(PARAMETROS_PADRAO);
 
@@ -154,6 +180,30 @@ export const CAMPOS: readonly DefinicaoDoCampo[] = [
     tipo: 'lista',
     opcoes: PERIODOS.map((p) => ({ valor: p, nome: NOMES_DOS_PERIODOS[p] })),
   },
+  {
+    id: 'conv_recebeu',
+    nome: 'Recebeu campanha',
+    grupo: GRUPO_DA_CONVERSAO,
+    tipo: 'recebeu',
+    ajuda: 'Conta a mensagem que chegou ao celular (entregue ou lida), não a que falhou. Dias de calendário, no fuso da conta.',
+  },
+  {
+    id: 'conv_comprou',
+    nome: 'Comprou depois da campanha',
+    grupo: GRUPO_DA_CONVERSAO,
+    tipo: 'janela',
+    escopo: true,
+    ajuda:
+      'Pedidos do Cardápio Web, a mesma conta de "Vendas depois da campanha": o 1º dia são as 24 h depois de a mensagem chegar, e o pedido com outra campanha no meio vai para a mais nova. "Não" só conta a campanha cuja janela já terminou.',
+  },
+  {
+    id: 'conv_dias',
+    nome: 'Dias até comprar depois da campanha',
+    grupo: GRUPO_DA_CONVERSAO,
+    tipo: 'dias',
+    escopo: true,
+    ajuda: `Pedidos do Cardápio Web: 1 = nas primeiras 24 h depois de a mensagem chegar. Só quem comprou em até ${JANELA_MAXIMA} dias tem este dado.`,
+  },
 ];
 
 export const IDS_DOS_CAMPOS = CAMPOS.map((c) => c.id);
@@ -188,6 +238,14 @@ export const NOMES_DAS_COMPARACOES: Record<TipoDoCampo, Array<{ valor: Comparaca
     { valor: '=', nome: 'é' },
     { valor: '!=', nome: 'não é' },
   ],
+  recebeu: [
+    { valor: '=', nome: 'sim, nos últimos' },
+    { valor: '!=', nome: 'não, nos últimos' },
+  ],
+  janela: [
+    { valor: '=', nome: 'sim, em até' },
+    { valor: '!=', nome: 'não, em até' },
+  ],
 };
 NOMES_DAS_COMPARACOES.reais = NOMES_DAS_COMPARACOES.numero;
 NOMES_DAS_COMPARACOES.dias = NOMES_DAS_COMPARACOES.numero;
@@ -197,6 +255,10 @@ export interface RegraDoPublico {
   comparacao: Comparacao;
   /** Já normalizado: inteiro, reais com duas casas ("80.00"), `AAAA-MM-DD` ou o valor da lista. */
   valor: string;
+  /** Conversão: as campanhas dos últimos N dias. Só nos campos com escopo, e só sem `campanha`. */
+  periodo?: number;
+  /** Conversão: uma campanha só (o id). Só nos campos com escopo. */
+  campanha?: string;
 }
 
 /** O que a montagem guarda e a tela reabre. */
@@ -248,6 +310,9 @@ export function validarRegras(entrada: unknown): { regras: RegraDoPublico[] } | 
     if (campo.tipo === 'lista' && comparacao !== '=' && comparacao !== '!=') {
       return { erro: `Regra ${n}: em "${campo.nome}" a comparação é "é" ou "não é".` };
     }
+    if ((campo.tipo === 'recebeu' || campo.tipo === 'janela') && comparacao !== '=' && comparacao !== '!=') {
+      return { erro: `Regra ${n}: em "${campo.nome}" a escolha é "sim" ou "não".` };
+    }
     const bruto = typeof r.valor === 'string' ? r.valor.trim() : typeof r.valor === 'number' ? String(r.valor) : '';
     if (!bruto) return { erro: `Regra ${n}: informe o valor de "${campo.nome}".` };
     let valor: string;
@@ -287,10 +352,54 @@ export function validarRegras(entrada: unknown): { regras: RegraDoPublico[] } | 
         }
         break;
       }
+      case 'recebeu': {
+        const v = inteiroEntre(bruto, 1, PERIODO_MAXIMO);
+        if (v === null) return { erro: `Regra ${n}: em "${campo.nome}", informe os dias, de 1 a ${PERIODO_MAXIMO}.` };
+        valor = String(v);
+        break;
+      }
+      case 'janela': {
+        const v = inteiroEntre(bruto, 1, JANELA_MAXIMA);
+        if (v === null) return { erro: `Regra ${n}: em "${campo.nome}", a janela vai de 1 a ${JANELA_MAXIMA} dias.` };
+        valor = String(v);
+        break;
+      }
     }
-    regras.push({ campo: campo.id, comparacao, valor });
+    const regra: RegraDoPublico = { campo: campo.id, comparacao, valor };
+    if (campo.escopo) {
+      const escopo = escopoValido(r.periodo, r.campanha);
+      if ('erro' in escopo) return { erro: `Regra ${n}: ${escopo.erro}` };
+      Object.assign(regra, escopo.escopo);
+    }
+    regras.push(regra);
   }
   return { regras };
+}
+
+/** Inteiro de `min` a `max`, de texto só com algarismos; `null` fora disso. */
+function inteiroEntre(texto: string, min: number, max: number): number | null {
+  if (!/^\d{1,6}$/.test(texto)) return null;
+  const v = Number(texto);
+  return v >= min && v <= max ? v : null;
+}
+
+/**
+ * O escopo de uma regra da conversão: uma campanha (o id, em minúsculas) ou o
+ * período em dias — sem nenhum dos dois, os últimos 60 dias. Com a campanha, o
+ * período não vale e não se grava.
+ */
+function escopoValido(
+  periodo: unknown,
+  campanha: unknown,
+): { escopo: { campanha: string } | { periodo: number } } | { erro: string } {
+  if (campanha != null && campanha !== '') {
+    if (typeof campanha !== 'string' || !UUID.test(campanha)) return { erro: 'escolha a campanha da lista.' };
+    return { escopo: { campanha: campanha.toLowerCase() } };
+  }
+  if (periodo == null || periodo === '') return { escopo: { periodo: PERIODO_PADRAO } };
+  const p = inteiroEntre(String(periodo).trim(), 1, PERIODO_MAXIMO);
+  if (p === null) return { erro: `o período das campanhas vai de 1 a ${PERIODO_MAXIMO} dias.` };
+  return { escopo: { periodo: p } };
 }
 
 /** A parte do público: do contato `de` ao `ate`, os dois a partir de 1. */
@@ -317,12 +426,39 @@ function dataBr(valor: string): string {
   return valor.split('-').reverse().join('/');
 }
 
-/** "Total de pedidos ≥ 3", "Bairro é Centro", "Data do primeiro pedido é no dia ou depois 01/11/2026". */
-export function descreverRegra(r: RegraDoPublico): string {
+function diasEscritos(n: number | string): string {
+  return `${n} ${Number(n) === 1 ? 'dia' : 'dias'}`;
+}
+
+/** "de uma campanha dos últimos 60 dias" ou "da campanha “Pizza em dobro”". */
+export function escopoEscrito(r: RegraDoPublico, nomesDasCampanhas?: ReadonlyMap<string, string>): string {
+  if (r.campanha) {
+    const nome = nomesDasCampanhas?.get(r.campanha);
+    return nome ? `da campanha “${nome}”` : 'da campanha escolhida';
+  }
+  const p = r.periodo ?? PERIODO_PADRAO;
+  return p === 1 ? 'de uma campanha do último dia' : `de uma campanha dos últimos ${p} dias`;
+}
+
+/**
+ * "Total de pedidos ≥ 3", "Bairro é Centro", "Data do primeiro pedido é no dia
+ * ou depois 01/11/2026", "Comprou em até 3 dias depois de uma campanha dos
+ * últimos 60 dias". Os nomes das campanhas (da conta) vêm de quem chama.
+ */
+export function descreverRegra(r: RegraDoPublico, nomesDasCampanhas?: ReadonlyMap<string, string>): string {
   const campo = POR_ID.get(r.campo);
   if (!campo) return 'Regra que não vale mais';
   const nomeDaComparacao = NOMES_DAS_COMPARACOES[campo.tipo].find((c) => c.valor === r.comparacao)?.nome ?? r.comparacao;
+  if (r.campo === 'conv_dias') {
+    return `Dias até comprar depois ${escopoEscrito(r, nomesDasCampanhas)} ${SIMBOLO[r.comparacao]} ${diasEscritos(r.valor)}`;
+  }
   switch (campo.tipo) {
+    case 'recebeu':
+      return `${r.comparacao === '!=' ? 'Não recebeu' : 'Recebeu'} campanha ${r.valor === '1' ? 'no último dia' : `nos últimos ${r.valor} dias`}`;
+    case 'janela': {
+      const quando = r.valor === '1' ? 'no 1º dia' : `em até ${r.valor} dias`;
+      return `${r.comparacao === '!=' ? 'Não comprou' : 'Comprou'} ${quando} depois ${escopoEscrito(r, nomesDasCampanhas)}`;
+    }
     case 'lista': {
       const opcao = campo.opcoes?.find((o) => o.valor === r.valor)?.nome ?? r.valor;
       return `${campo.nome} ${nomeDaComparacao} ${opcao}`;
@@ -339,8 +475,12 @@ export function descreverRegra(r: RegraDoPublico): string {
 }
 
 /** As regras numa frase só, para o cartão da campanha: "A e B e C" — cortada em `max` letras. */
-export function resumoDasRegras(regras: RegraDoPublico[], max = 220): string {
-  const texto = regras.map(descreverRegra).join(' e ');
+export function resumoDasRegras(
+  regras: RegraDoPublico[],
+  max = 220,
+  nomesDasCampanhas?: ReadonlyMap<string, string>,
+): string {
+  const texto = regras.map((r) => descreverRegra(r, nomesDasCampanhas)).join(' e ');
   return texto.length <= max ? texto : `${texto.slice(0, max - 1).trimEnd()}…`;
 }
 
@@ -400,6 +540,64 @@ function diaDaUltimaCampanha(ctx: ContextoDasRegras): SQL {
                where d.conta_id = contato.conta_id
                  and d.telefone_e164 in (contato.telefone_e164, ${gemeoEmSql(sql`contato.telefone_e164`)})
                  and d.enviada_em is not null)`;
+}
+
+// ------------------------------------------------------------------ a conversão (F2)
+//
+// A mesma conta do bloco "Vendas depois da campanha" (`campanha/conversao.consulta.ts`),
+// vista do lado do contato: as formas do celular por IGUALDADE, uma de cada vez
+// (`values` + `join`, nunca `in`/`= any` entre tabelas — ERR-018, V85), a
+// primeira entrega de cada campanha, a janela em blocos de 24 h desde a entrega
+// e o último toque. O `conversao-do-publico.pg.spec.ts` confere que o público
+// "comprou em até N dias depois da campanha X" tem o mesmo tamanho do
+// "Compraram" da campanha X.
+
+/** As duas formas do celular do contato (com e sem o 9); a segunda é nula fora do celular. */
+const FORMAS_DO_CONTATO = sql`(values (contato.telefone_e164), (${gemeoEmSql(sql`contato.telefone_e164`)}))`;
+
+/** O instante da entrega, como na F1: entregue, ou lida sem o aviso de entregue. */
+const QUANDO_CHEGOU = (d: string) => sql.raw(`coalesce(${d}.entregue_em, ${d}.lida_em)`);
+
+/**
+ * As entregas ao contato no escopo da regra — `(campanha_id, em)`: a primeira
+ * de cada campanha (o celular nas duas formas conta uma vez), e só depois o
+ * período (pelo dia, no fuso da conta) ou a campanha escolhida.
+ */
+function entregasDoContato(escopo: { periodo?: number; campanha?: string }, ctx: ContextoDasRegras): SQL {
+  const daCampanha = escopo.campanha ? sql` and d.campanha_id = ${escopo.campanha}::uuid` : sql``;
+  const noPeriodo = escopo.campanha
+    ? sql`true`
+    : sql`((p.em at time zone ${ctx.fuso})::date >= ${hoje(ctx)} - ${escopo.periodo ?? PERIODO_PADRAO}::int)`;
+  return sql`(select p.campanha_id, p.em
+      from (select distinct on (d.campanha_id) d.campanha_id, ${QUANDO_CHEGOU('d')} as em
+              from ${FORMAS_DO_CONTATO} as f(tel)
+              join campanha_destinatario d on d.conta_id = contato.conta_id and d.telefone_e164 = f.tel
+             where f.tel is not null
+               and d.status in ('entregue', 'lida')
+               and ${QUANDO_CHEGOU('d')} is not null${daCampanha}
+             order by d.campanha_id, ${QUANDO_CHEGOU('d')}) p
+     where ${noPeriodo})`;
+}
+
+/**
+ * Os pedidos do contato que vieram de uma entrega do escopo — `(em, feita_em)`:
+ * na janela de `dias` blocos de 24 h depois da entrega e sem OUTRA campanha
+ * entregue ao contato entre a entrega e o pedido (o último toque da F1).
+ */
+function pedidosDaCampanha(escopo: { periodo?: number; campanha?: string }, dias: number, ctx: ContextoDasRegras): SQL {
+  return sql`select e.em, x.feita_em
+      from ${entregasDoContato(escopo, ctx)} e
+      join compra x on x.conta_id = contato.conta_id and x.contato_id = contato.id
+       and x.feita_em > e.em and x.feita_em <= e.em + make_interval(days => ${dias}::int)
+     where not exists (
+       select 1
+         from ${FORMAS_DO_CONTATO} as g(tel)
+         join campanha_destinatario o on o.conta_id = contato.conta_id and o.telefone_e164 = g.tel
+        where g.tel is not null
+          and o.campanha_id <> e.campanha_id
+          and o.status in ('entregue', 'lida')
+          and ${QUANDO_CHEGOU('o')} > e.em
+          and ${QUANDO_CHEGOU('o')} < x.feita_em)`;
 }
 
 /** Uma regra (já validada) como condição sobre a tabela `contato`, sem apelido. */
@@ -474,6 +672,25 @@ export function expressaoDaRegra(r: RegraDoPublico, ctx: ContextoDasRegras): SQL
       return comparar(sql`contato.tipo_preferido`, c, sql`${r.valor}`);
     case 'periodo':
       return comparar(sql`contato.periodo_preferido`, c, sql`${r.valor}`);
+    case 'conv_recebeu':
+      // O valor é o período: "recebeu nos últimos 60 dias".
+      return seOuNao(sql`exists (select 1 from ${entregasDoContato({ periodo: Number(r.valor) }, ctx)} e)`, c);
+    case 'conv_comprou': {
+      const dias = Number(r.valor);
+      const comprou = sql`exists (${pedidosDaCampanha(r, dias, ctx)})`;
+      if (c !== '!=') return comprou;
+      // "Não comprou": só a campanha cuja janela já terminou — quem recebeu ontem ainda pode comprar.
+      return sql`(exists (select 1 from ${entregasDoContato(r, ctx)} e
+                            where e.em + make_interval(days => ${dias}::int) <= now())
+                  and not ${comprou})`;
+    }
+    case 'conv_dias':
+      return comparar(
+        sql`(select min(greatest(1, ceil(extract(epoch from (v.feita_em - v.em)) / 86400))::int)
+               from (${pedidosDaCampanha(r, JANELA_MAXIMA, ctx)}) v)`,
+        c,
+        inteiro,
+      );
     default:
       // Campo fora da lista não chega aqui (`validarRegras`); se chegar, não casa ninguém.
       return sql`false`;

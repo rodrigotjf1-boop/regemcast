@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 
 import { mensagemDoErro } from '@/lib/api';
-import { contatos, publicosSalvos } from '@/lib/servicos';
+import { campanhas, contatos, publicosSalvos } from '@/lib/servicos';
 import type { CatalogoDasRegras } from '@/lib/tipos';
 
 /**
@@ -31,22 +31,55 @@ export function useCatalogoDasRegras() {
   return { catalogo, erro, tentarDeNovo: () => setTentativa((t) => t + 1) };
 }
 
-/** As opções que a regra busca na base: os bairros das entregas e os produtos comprados. */
+/** Uma campanha já disparada, para a regra da conversão escolher "uma campanha só". */
+export interface CampanhaDaRegra {
+  id: string;
+  nome: string;
+  /** Quando começou a sair (ou quando foi criada), para separar campanhas de mesmo nome. */
+  quando: string;
+}
+
+/** As opções que a regra busca na base: os bairros das entregas, os produtos comprados e as campanhas disparadas. */
 export interface OpcoesDaBase {
   /** `null` = ainda não carregou (ou não foi pedido). */
   bairros: string[] | null;
   produtos: string[] | null;
+  campanhas: CampanhaDaRegra[] | null;
   erro: string;
 }
 
 /**
- * Busca os bairros e os produtos só quando uma regra usa o campo — a maioria
- * das regras é de número e data, e a lista de públicos custa uma consulta.
+ * Busca os bairros, os produtos e as campanhas só quando uma regra usa o campo
+ * — a maioria das regras é de número e data, e cada lista custa uma consulta.
  */
-export function useOpcoesDaBase(precisa: { bairros: boolean; produtos: boolean }): OpcoesDaBase {
+export function useOpcoesDaBase(precisa: { bairros: boolean; produtos: boolean; campanhas?: boolean }): OpcoesDaBase {
   const [bairros, setBairros] = useState<string[] | null>(null);
   const [produtos, setProdutos] = useState<string[] | null>(null);
+  const [listaDeCampanhas, setListaDeCampanhas] = useState<CampanhaDaRegra[] | null>(null);
   const [erro, setErro] = useState('');
+
+  useEffect(() => {
+    if (!precisa.campanhas || listaDeCampanhas !== null) return;
+    let vivo = true;
+    campanhas.listar().then(
+      (lista) =>
+        vivo &&
+        setListaDeCampanhas(
+          // Rascunho não tem entrega: o servidor recusa na regra.
+          lista
+            .filter((c) => c.status !== 'rascunho')
+            .map((c) => ({ id: c.id, nome: c.nome, quando: c.iniciadaEm ?? c.criadoEm })),
+        ),
+      (e) => {
+        if (!vivo) return;
+        setListaDeCampanhas([]);
+        setErro(mensagemDoErro(e));
+      },
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [precisa.campanhas, listaDeCampanhas]);
 
   useEffect(() => {
     if (!precisa.bairros || bairros !== null) return;
@@ -80,5 +113,5 @@ export function useOpcoesDaBase(precisa: { bairros: boolean; produtos: boolean }
     };
   }, [precisa.produtos, produtos]);
 
-  return { bairros, produtos, erro };
+  return { bairros, produtos, campanhas: listaDeCampanhas, erro };
 }
