@@ -1334,6 +1334,35 @@ export interface OrigemDoLink {
   ultimoEm: string;
 }
 
+/** Uma campanha nos resultados do período (F6). */
+export interface CampanhaDoPeriodo extends ResumoDaConversao {
+  id: string;
+  nome: string;
+  status: string;
+  iniciadaEm: string | null;
+}
+
+/** `GET /campanhas/resultados` (F6). Espelho de `ResultadosDoPeriodo` no servidor. */
+export interface ResultadosDoPeriodo {
+  de: string;
+  ate: string;
+  janelaDias: number;
+  vendas: SituacaoDasVendas;
+  totais: {
+    campanhas: number;
+    entregues: number;
+    compradores: number;
+    pedidos: number;
+    faturamentoCentavos: number;
+    investidoCentavos: number | null;
+    semCusto: number;
+    roas: number | null;
+    roi: number | null;
+  };
+  campanhas: CampanhaDoPeriodo[];
+  limitado: boolean;
+}
+
 /** Quem recebeu × o grupo de controle (F5). Espelho de `ComparacaoComControle` no servidor. */
 export interface ComparacaoComControle {
   percentual: number;

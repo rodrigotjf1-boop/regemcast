@@ -11,7 +11,7 @@
  * campo a mais no corpo não é ignorado — é 400 na cara do usuário.
  */
 import { api, enderecoDaApi } from './api';
-import type { AjusteDeVideo, AntesDeDisparar, OrigemDoLink, RastreioDaCampanha, ConversaoDaCampanha, ConversaoDasCampanhas, DadosDoCadastro, SituacaoDoCadastro, ProporcaoDoVideo, SituacaoDmsGraph, SituacaoCardapioWeb, SituacaoRegem, Segmento, ResumoSegmentos, ParametrosSegmentacao,
+import type { AjusteDeVideo, AntesDeDisparar, OrigemDoLink, RastreioDaCampanha, ResultadosDoPeriodo, ConversaoDaCampanha, ConversaoDasCampanhas, DadosDoCadastro, SituacaoDoCadastro, ProporcaoDoVideo, SituacaoDmsGraph, SituacaoCardapioWeb, SituacaoRegem, Segmento, ResumoSegmentos, ParametrosSegmentacao,
   AlvoDePublico,
   ImportacaoDaBase,
   OrcamentoDeDisparos,
@@ -347,6 +347,16 @@ export const campanhas = {
 
   /** `GET /campanhas/:id/antes-de-disparar` — o quadro com as dicas, para o rascunho e a pausada (F3). */
   antesDeDisparar: (id: string) => api.get<AntesDeDisparar>(`/campanhas/${id}/antes-de-disparar`),
+
+  /** `GET /campanhas/resultados?de=&ate=&janela=` — as campanhas disparadas no período, com as vendas e os totais (F6). */
+  resultados: (de: string | null, ate: string | null, janela: number) => {
+    const q = new URLSearchParams({ janela: String(janela) });
+    if (de && ate) {
+      q.set('de', de);
+      q.set('ate', ate);
+    }
+    return api.get<ResultadosDoPeriodo>(`/campanhas/resultados?${q.toString()}`);
+  },
 
   /** `GET /campanhas/conversao?janela=N` — as vendas das campanhas da lista, numa ida. */
   conversaoDaLista: (janela: number) =>
