@@ -22,7 +22,9 @@ import {
 } from './regras-do-publico';
 import { PARAMETROS_PADRAO } from './segmentacao';
 
-const CTX = { fuso: 'America/Sao_Paulo', parametros: PARAMETROS_PADRAO };
+/** Uma campanha com cupom e origem (F4b): o cupom vem com texto hostil, para provar que vai como parâmetro. */
+const RASTREIO = { campanha: 'cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee', cupom: "X') OR TRUE --", origem: 'insta' };
+const CTX = { fuso: 'America/Sao_Paulo', parametros: PARAMETROS_PADRAO, rastreios: [RASTREIO] };
 const dialeto = new PgDialect();
 const emTexto = (r: RegraDoPublico) => dialeto.sqlToQuery(expressaoDaRegra(r, CTX));
 
@@ -180,6 +182,8 @@ describe('as frases da tela', () => {
     [{ campo: 'conv_comprou', comparacao: '!=', valor: '5', periodo: 30 }, 'Não comprou em até 5 dias depois de uma campanha dos últimos 30 dias'],
     [{ campo: 'conv_dias', comparacao: '<=', valor: '2', periodo: 60 }, 'Dias até comprar depois de uma campanha dos últimos 60 dias ≤ 2 dias'],
     [{ campo: 'conv_comprou', comparacao: '=', valor: '3', campanha: 'c1' }, 'Comprou em até 3 dias depois da campanha escolhida'],
+    [{ campo: 'conv_rastreio', comparacao: '=', valor: '3', periodo: 60 }, 'Comprou com o cupom ou o link em até 3 dias depois de uma campanha dos últimos 60 dias'],
+    [{ campo: 'conv_rastreio', comparacao: '!=', valor: '1', campanha: 'c1' }, 'Não comprou com o cupom ou o link no 1º dia depois da campanha escolhida'],
   ] as Array<[RegraDoPublico, string]>)('conversão: %j → %s', (r, frase) => expect(descreverRegra(r)).toBe(frase));
 
   it('a campanha escolhida aparece pelo nome que quem chama passa', () => {
@@ -258,8 +262,28 @@ describe('o catálogo', () => {
     expect(daConversao.map((c) => [c.id, c.grupo, Boolean(c.escopo)])).toEqual([
       ['conv_recebeu', 'Conversão (Cardápio Web)', false],
       ['conv_comprou', 'Conversão (Cardápio Web)', true],
+      ['conv_rastreio', 'Conversão (Cardápio Web)', true],
       ['conv_dias', 'Conversão (Cardápio Web)', true],
     ]);
+  });
+
+  it('"Comprou com o cupom ou o link" (F4b): o cupom, a origem e a campanha vão como parâmetro', () => {
+    const q = emTexto({ campo: 'conv_rastreio', comparacao: '=', valor: '3', periodo: 30 });
+    expect(q.sql).not.toContain('OR TRUE');
+    expect(q.sql).not.toContain('insta');
+    expect(q.params).toEqual(expect.arrayContaining([RASTREIO.campanha, RASTREIO.cupom, RASTREIO.origem, 30, 3]));
+    // "Não": só a campanha com cupom ou link cuja janela terminou — a mesma lista.
+    const nao = emTexto({ campo: 'conv_rastreio', comparacao: '!=', valor: '5', campanha: RASTREIO.campanha });
+    expect(nao.sql).toContain('not exists');
+    expect(nao.params).toEqual(expect.arrayContaining([RASTREIO.cupom, 5]));
+  });
+
+  it('"Comprou com o cupom ou o link" sem a lista das campanhas no contexto: recusa, nunca "ninguém" calado', () => {
+    const semLista = { fuso: 'America/Sao_Paulo', parametros: PARAMETROS_PADRAO };
+    expect(() => expressaoDaRegra({ campo: 'conv_rastreio', comparacao: '=', valor: '3' }, semLista)).toThrow(/sem o cupom e o link/);
+    // Lista vazia (nenhuma campanha tem cupom ou link) é outra coisa: vale, e ninguém entra.
+    const vazia = dialeto.sqlToQuery(expressaoDaRegra({ campo: 'conv_rastreio', comparacao: '=', valor: '3' }, { ...semLista, rastreios: [] }));
+    expect(vazia.sql).toContain('where false');
   });
 
   it('na conversão, a campanha e o período vão como parâmetro', () => {

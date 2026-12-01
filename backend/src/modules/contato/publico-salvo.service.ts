@@ -276,7 +276,11 @@ export class PublicoSalvoService {
 
     const totais = new Map<string, number>();
     if (validas.length) {
-      const ctx = await contextoDasRegras(this.ctx.db, contaId);
+      const ctx = await contextoDasRegras(
+        this.ctx.db,
+        contaId,
+        validas.flatMap((c) => c.v.regras),
+      );
       const subconsultas = validas.map(
         (c) => sql`(select count(*)::int from contato
                      where contato.conta_id = ${contaId}
