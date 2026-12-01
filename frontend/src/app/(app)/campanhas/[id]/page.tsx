@@ -670,6 +670,13 @@ export default function PaginaCampanha() {
               .
             </p>
           ) : null}
+          {campanha.grupoDeControle ? (
+            <p className="text-xs leading-relaxed text-tinta-suave">
+              Grupo de controle: <span className="numerico text-tinta">{formatarNumero(campanha.grupoDeControle.pessoas)}</span>{' '}
+              {campanha.grupoDeControle.pessoas === 1 ? 'pessoa' : 'pessoas'} ({campanha.grupoDeControle.percentual}% do público, sorteadas ao
+              montar) não {campanha.grupoDeControle.pessoas === 1 ? 'recebe' : 'recebem'} esta campanha e não {campanha.grupoDeControle.pessoas === 1 ? 'entra' : 'entram'} nos números acima — servem para medir quanto ela vende a mais, em &quot;Vendas depois da campanha&quot;.
+            </p>
+          ) : null}
           {/*
             A distinção que o produto inteiro depende de acertar: "enviada"
             significa que a Meta aceitou, não que a pessoa recebeu.

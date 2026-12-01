@@ -172,6 +172,12 @@ Detalhe e o porquê em `docs/marca.md`; fonte da verdade em `kit/LEIA-ME.md`.
   (não se sabe), vazio = sem cupom. "Pela campanha" é de quem recebeu, na
   janela, com o cupom OU a origem, sem o último toque. Detalhe em
   [`docs/integracoes.md`](docs/integracoes.md).
+- **Grupo de controle (migration 055): tabela própria, fora da fila.** Quem foi
+  sorteado (`campanha_controle`, 10%, `hashtext` de campanha:contato, na
+  montagem) nunca entra em `campanha_destinatario`: o envio, as contagens, o
+  custo e a porta MCP não sabem dele. Só lista ou base, com 200+ pessoas; muda
+  só no rascunho junto com o público. A comparação conta da 1ª entrega, com o
+  último toque. Detalhe em [`docs/integracoes.md`](docs/integracoes.md).
 - **Cashback do Cardápio Web (migration 034): uma regra de "válido" só**
   (`contato/cashback.ts`, positivo e não vencido, o dia do vencimento vale
   inteiro no fuso da conta) para públicos, Contatos, Integrações, prévia,

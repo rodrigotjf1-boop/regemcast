@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
@@ -125,6 +126,15 @@ export class EditarCampanhaDto {
   @IsString()
   @MaxLength(LIMITE_DO_CUPOM, { message: `O código do cupom aceita até ${LIMITE_DO_CUPOM} caracteres.` })
   cupomCodigo?: string | null;
+
+  /**
+   * Grupo de controle (F5). Ausente mantém; ligar ou desligar só no rascunho e
+   * junto com o público (o sorteio é feito ao montar).
+   */
+  @ApiProperty({ required: false, type: Boolean })
+  @IsOptional()
+  @IsBoolean({ message: 'Informe o grupo de controle com sim ou não.' })
+  grupoDeControle?: boolean;
 
   // ---- janela e ritmo: valem em qualquer situação editável
 

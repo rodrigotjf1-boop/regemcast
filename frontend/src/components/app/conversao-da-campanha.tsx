@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { ComparacaoComControle } from '@/components/app/comparacao-com-controle';
 import { PelaCampanha } from '@/components/app/pela-campanha';
 import { Alerta } from '@/components/ui/alerta';
 import { Badge } from '@/components/ui/badge';
@@ -158,6 +159,8 @@ export function ConversaoDaCampanha({ campanhaId }: { campanhaId: string }) {
             {dados.vendas.cardapioWeb || dados.vendas.fontes.length ? (
               <PelaCampanha campanhaId={campanhaId} rastreio={dados.rastreio} aoSalvar={() => setTentativa((t) => t + 1)} />
             ) : null}
+            {/* Grupo de controle (F5): só quando a campanha tem um, e com fonte de vendas. */}
+            {dados.controle && (dados.vendas.cardapioWeb || dados.vendas.fontes.length) ? <ComparacaoComControle c={dados.controle} /> : null}
           </>
         )}
       </div>

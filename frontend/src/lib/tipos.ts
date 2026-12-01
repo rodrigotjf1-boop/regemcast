@@ -432,6 +432,8 @@ export interface ResumoCampanha {
   descansoDias?: number | null;
   /** O aplicativo conectado que montou a campanha (ex.: `liame`); vazio = uma pessoa, na tela. */
   integracaoProduto?: string | null;
+  /** O grupo de controle (F5): quanto do público e quantas pessoas NÃO recebem; nulo = sem grupo. Fora de `total`. */
+  grupoDeControle?: { percentual: number; pessoas: number } | null;
 }
 
 /** O que dá para mudar numa campanha já montada. A tela manda só o que mexeu. */
@@ -535,6 +537,8 @@ export interface NovaCampanha {
   maxPorMes?: number;
   /** Só o dono: enviar mesmo para quem está em descanso. */
   ignorarDescanso?: boolean;
+  /** Grupo de controle (F5): 10% do público NÃO recebe, para medir quanto a campanha vende a mais. */
+  grupoDeControle?: boolean;
 }
 
 /**
@@ -1330,10 +1334,28 @@ export interface OrigemDoLink {
   ultimoEm: string;
 }
 
+/** Quem recebeu × o grupo de controle (F5). Espelho de `ComparacaoComControle` no servidor. */
+export interface ComparacaoComControle {
+  percentual: number;
+  pessoas: number;
+  compradores: number;
+  pedidos: number;
+  faturamentoCentavos: number;
+  taxaControle: number | null;
+  taxaRecebeu: number | null;
+  /** Em pontos percentuais (8,3 = 8,3 pontos). */
+  diferencaPontos: number | null;
+  compradoresAMais: number | null;
+  confianca: 'clara' | 'pode_ser_acaso' | 'sem_entrega';
+  grupoPequeno: boolean;
+}
+
 export interface ConversaoDaCampanha extends ResumoDaConversao {
   vendas: SituacaoDasVendas;
   curva: DiaDaConversao[];
   rastreio: RastreioDaCampanha & PelaCampanha;
+  /** Nulo sem grupo de controle. Ausente numa API anterior. */
+  controle?: ComparacaoComControle | null;
 }
 
 export interface ConversaoDasCampanhas {
