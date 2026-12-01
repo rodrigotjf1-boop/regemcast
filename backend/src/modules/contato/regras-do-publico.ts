@@ -197,6 +197,15 @@ export const CAMPOS: readonly DefinicaoDoCampo[] = [
       'Pedidos do Cardápio Web, a mesma conta de "Vendas depois da campanha": o 1º dia são as 24 h depois de a mensagem chegar, e o pedido com outra campanha no meio vai para a mais nova. "Não" só conta a campanha cuja janela já terminou.',
   },
   {
+    id: 'conv_rastreio',
+    nome: 'Comprou com o cupom ou o link da campanha',
+    grupo: GRUPO_DA_CONVERSAO,
+    tipo: 'janela',
+    escopo: true,
+    ajuda:
+      'O pedido usou o cupom da campanha ou entrou pelo link dela (informados em "Vendas depois da campanha", ou o cupom do botão da mensagem). Aqui não vale a regra da campanha mais recente. Só conta a campanha que tem cupom ou link; "não" só a cuja janela já terminou.',
+  },
+  {
     id: 'conv_dias',
     nome: 'Dias até comprar depois da campanha',
     grupo: GRUPO_DA_CONVERSAO,
@@ -452,6 +461,10 @@ export function descreverRegra(r: RegraDoPublico, nomesDasCampanhas?: ReadonlyMa
   if (r.campo === 'conv_dias') {
     return `Dias até comprar depois ${escopoEscrito(r, nomesDasCampanhas)} ${SIMBOLO[r.comparacao]} ${diasEscritos(r.valor)}`;
   }
+  if (r.campo === 'conv_rastreio') {
+    const quando = r.valor === '1' ? 'no 1º dia' : `em até ${r.valor} dias`;
+    return `${r.comparacao === '!=' ? 'Não comprou' : 'Comprou'} com o cupom ou o link ${quando} depois ${escopoEscrito(r, nomesDasCampanhas)}`;
+  }
   switch (campo.tipo) {
     case 'recebeu':
       return `${r.comparacao === '!=' ? 'Não recebeu' : 'Recebeu'} campanha ${r.valor === '1' ? 'no último dia' : `nos últimos ${r.valor} dias`}`;
@@ -490,6 +503,12 @@ export function resumoDasRegras(
 export interface ContextoDasRegras {
   fuso: string;
   parametros: ParametrosSegmentacao;
+  /**
+   * O cupom e a origem do link de cada campanha que tem algum (F4b), JÁ
+   * normalizados no código (`rastreioDaCampanha` — o banco só compara, V52).
+   * Só carregado quando uma regra pede "Comprou com o cupom ou o link".
+   */
+  rastreios?: ReadonlyArray<{ campanha: string; cupom: string | null; origem: string | null }>;
 }
 
 /** Operadores, da lista fixa: o texto do pedido nunca vira SQL. */
@@ -600,6 +619,42 @@ function pedidosDaCampanha(escopo: { periodo?: number; campanha?: string }, dias
           and ${QUANDO_CHEGOU('o')} < x.feita_em)`;
 }
 
+/**
+ * As entregas do escopo de campanhas que TÊM cupom ou link (F4b), com o cupom
+ * e a origem de cada uma — a lista vem do contexto, já normalizada no código,
+ * e entra como parâmetros (`values`). Sem nenhuma campanha com cupom ou link:
+ * conjunto vazio.
+ */
+function entregasRastreadas(escopo: { periodo?: number; campanha?: string }, ctx: ContextoDasRegras): SQL {
+  // Sem a lista, a regra daria "ninguém" calada: quem monta o contexto passa as regras (`contextoDasRegras`).
+  if (ctx.rastreios === undefined) {
+    throw new Error('Contexto das regras sem o cupom e o link das campanhas: monte-o com as regras (contextoDasRegras).');
+  }
+  const lista = ctx.rastreios;
+  if (!lista.length) return sql`(select null::uuid as campanha_id, null::timestamptz as em, null::text as cupom, null::text as origem where false)`;
+  const valores = sql.join(
+    lista.map((x) => sql`(${x.campanha}::uuid, ${x.cupom}::text, ${x.origem}::text)`),
+    sql`, `,
+  );
+  return sql`(select e.campanha_id, e.em, rz.cupom, rz.origem
+      from ${entregasDoContato(escopo, ctx)} e
+      join (values ${valores}) as rz(campanha_id, cupom, origem) on rz.campanha_id = e.campanha_id)`;
+}
+
+/**
+ * Comprou com o cupom ou pelo link de uma entrega rastreada, em até `dias` blocos
+ * de 24 h — SEM o último toque: o cupom e o link provam de onde veio o pedido (a
+ * mesma conta de "Pela campanha", `pelaCampanha` na F4a).
+ */
+function pedidosComRastreio(escopo: { periodo?: number; campanha?: string }, dias: number, ctx: ContextoDasRegras): SQL {
+  return sql`select 1
+      from ${entregasRastreadas(escopo, ctx)} e
+      join compra x on x.conta_id = contato.conta_id and x.contato_id = contato.id
+       and x.feita_em > e.em and x.feita_em <= e.em + make_interval(days => ${dias}::int)
+     where (e.cupom is not null and e.cupom = any(coalesce(x.cupons, '{}'::text[])))
+        or (e.origem is not null and x.origem = e.origem)`;
+}
+
 /** Uma regra (já validada) como condição sobre a tabela `contato`, sem apelido. */
 export function expressaoDaRegra(r: RegraDoPublico, ctx: ContextoDasRegras): SQL {
   const c = r.comparacao;
@@ -681,6 +736,15 @@ export function expressaoDaRegra(r: RegraDoPublico, ctx: ContextoDasRegras): SQL
       if (c !== '!=') return comprou;
       // "Não comprou": só a campanha cuja janela já terminou — quem recebeu ontem ainda pode comprar.
       return sql`(exists (select 1 from ${entregasDoContato(r, ctx)} e
+                            where e.em + make_interval(days => ${dias}::int) <= now())
+                  and not ${comprou})`;
+    }
+    case 'conv_rastreio': {
+      const dias = Number(r.valor);
+      const comprou = sql`exists (${pedidosComRastreio(r, dias, ctx)})`;
+      if (c !== '!=') return comprou;
+      // "Não": recebeu uma campanha COM cupom ou link cuja janela já terminou, e não usou nenhum.
+      return sql`(exists (select 1 from ${entregasRastreadas(r, ctx)} e
                             where e.em + make_interval(days => ${dias}::int) <= now())
                   and not ${comprou})`;
     }

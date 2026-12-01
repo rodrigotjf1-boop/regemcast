@@ -169,9 +169,14 @@ qualquer regra).
 - **Comprou depois da campanha** — sim/não, em até N dias (1 a 30; atalhos 1º
   dia, até 3, 5 e 10). **"Não"** só conta a campanha cuja janela já terminou:
   quem recebeu há menos de N dias e não comprou ainda não entra.
+- **Comprou com o cupom ou o link da campanha** (F4b, `conv_rastreio`) — como
+  o de cima, mas o pedido tem de ter o cupom ou a origem do link da campanha
+  (a conta de "Pela campanha", seção F4a abaixo), sem o último toque. Só as
+  campanhas que TÊM cupom ou link entram — também no "não", para quem recebeu
+  uma campanha sem cupom não cair nele à toa.
 - **Dias até comprar depois da campanha** — o dia (bloco de 24 h) do primeiro
   pedido; só quem comprou em até 30 dias tem o dado.
-- **Escopo** (os dois de pedido): as campanhas dos últimos N dias (`periodo`,
+- **Escopo** (os três de pedido): as campanhas dos últimos N dias (`periodo`,
   padrão 60) ou **uma campanha só** (`campanha`, o id — só campanha já
   disparada desta conta; o servidor recusa rascunho e campanha de outra conta,
   e o público salvo cuja campanha deixou de valer mostra o problema). A frase da
@@ -272,8 +277,13 @@ pedido e para a campanha), `campanha/conversao.regras.ts`
 - **Calibração (V36):** os exemplos da documentação vêm com `customer_origin:
   null`. Depois do deploy, a lista de origens mostra o texto real que o
   Cardápio Web manda; conferir na primeira loja com um Identificador de Origem.
-- **Próxima parte (F4b):** a regra "Comprou com o cupom ou o link da campanha"
-  no Montar com regras.
+- **F4b (sem migration):** a regra "Comprou com o cupom ou o link da campanha"
+  no Montar com regras (seção F2 acima). O contexto das regras
+  (`contextoDasRegras`, com as regras) carrega o cupom e a origem de cada
+  campanha já disparada pela MESMA `rastreioDaCampanha` e os passa como
+  parâmetros (`values`); sem essa lista o SQL recusa — nunca "ninguém" calado.
+  O teste com Postgres confere que "sim" da campanha X = as pessoas de "Pela
+  campanha" da X (V74), e a lista do público salvo conta com a regra.
 
 ### Hábitos de compra (Fase 4B, migration 032)
 

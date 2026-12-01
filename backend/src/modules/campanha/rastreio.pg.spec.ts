@@ -5,6 +5,9 @@
  * campanha" (cupom OU origem, de quem recebeu, na janela, sem o último toque,
  * com o que também cai numa campanha mais nova e o que foi lido antes da 054),
  * as origens que já apareceram e o serviço que grava o rastreio da campanha.
+ * F4b: a regra "Comprou com o cupom ou o link da campanha" do Montar com regras
+ * dá as MESMAS pessoas que "Pela campanha" (V74), e a lista do público salvo
+ * conta com ela.
  *
  * Precisa de um banco DESCARTÁVEL com as migrations; sem as duas variáveis,
  * pula (o CI não tem banco): REGEMCAST_TESTE_PG_URL (como regemcast_app) e
@@ -14,6 +17,7 @@
 jest.mock('../../config/env', () => ({ env: {} }));
 
 import { NotFoundException } from '@nestjs/common';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
@@ -21,6 +25,9 @@ import { Pool } from 'pg';
 import { ContextoDb } from '../../db/contexto';
 import * as schema from '../../db/schema';
 import { gravarCompras } from '../contato/compras';
+import { contextoDasRegras } from '../contato/origem-do-publico';
+import { PublicoSalvoService } from '../contato/publico-salvo.service';
+import { expressaoDasRegras, type RegraDoPublico } from '../contato/regras-do-publico';
 import { CampanhaService } from './campanha.service';
 import { origensDoLink, pelaCampanha } from './conversao.consulta';
 
@@ -253,6 +260,53 @@ descrever('cupom e origem do link (F4) contra o Postgres', () => {
       });
       // "Compraram" (último toque) continua a conta da F1: Ana, Bia, Caio, Gil, Hugo — Davi foi para a L.
       expect(r.compradores).toBe(5);
+    });
+  });
+
+  describe('F4b — a regra "Comprou com o cupom ou o link da campanha"', () => {
+    // Aqui a K tem o cupom do botão (PROMO15) e a origem "insta" (o último teste do serviço deixou assim).
+    const quem = async (regras: RegraDoPublico[]) =>
+      naConta(conta, async (db: { execute: (s: unknown) => Promise<{ rows: Array<{ tel: string }> }> }) => {
+        const ctx = await contextoDasRegras(db as never, conta, regras);
+        const r = await db.execute(sql`
+          select contato.telefone_e164 as tel from contato
+           where contato.conta_id = ${conta} and contato.opt_out = false and ${expressaoDasRegras(regras, ctx)}
+           order by 1`);
+        return r.rows.map((l) => l.tel);
+      });
+
+    it('"sim" da campanha K dá as mesmas pessoas que "Pela campanha" (V74)', async () => {
+      const pela = await naConta(conta, (db) => pelaCampanha(db, conta, campK, 3, { cupom: 'PROMO15', origem: 'insta' }));
+      const sim = await quem([{ campo: 'conv_rastreio', comparacao: '=', valor: '3', campanha: campK }]);
+      expect(sim).toEqual([TEL.biaSem9, TEL.ana, TEL.davi].sort());
+      expect(sim).toHaveLength(pela.compradores);
+    });
+
+    it('"não": quem recebeu a K, com a janela terminada, sem cupom nem link; campanha sem cupom nem link não entra', async () => {
+      // M: sem cupom e sem link, entregue ao Zeca há 10 dias — não é campanha "rastreada".
+      const campM = await novaCampanha(conta);
+      await contato(conta, '5521970000520');
+      await entregar(conta, campM, '5521970000520', T);
+      const nao = await quem([{ campo: 'conv_rastreio', comparacao: '!=', valor: '3', periodo: 60 }]);
+      expect(nao).toEqual([TEL.caio, TEL.fabi, TEL.gil, TEL.hugo].sort());
+      // Em até 5 dias a Fabi (cupom no 4º dia) passa para o "sim".
+      const sim5 = await quem([{ campo: 'conv_rastreio', comparacao: '=', valor: '5', periodo: 60 }]);
+      expect(sim5).toEqual([TEL.biaSem9, TEL.ana, TEL.davi, TEL.fabi].sort());
+    });
+
+    it('o público salvo com a regra conta as mesmas pessoas na lista', async () => {
+      const id = randomUUID();
+      await q(`insert into publico_salvo (id, conta_id, nome, nome_chave, regras) values ($1, $2, 'Pelo cupom', $3, $4)`, [
+        id,
+        conta,
+        `pelo cupom ${id.slice(0, 8)}`,
+        JSON.stringify([{ campo: 'conv_rastreio', comparacao: '=', valor: '3', campanha: campK }]),
+      ]);
+      const salvos = new PublicoSalvoService(ctx, { registrar: jest.fn() } as never);
+      const { publicos } = await ctx.comConta(conta, () => salvos.listar(conta));
+      const p = publicos.find((x) => x.id === id);
+      expect(p).toMatchObject({ total: 3, problema: null });
+      expect(p?.resumo).toEqual(['Comprou com o cupom ou o link em até 3 dias depois da campanha “Promo”']);
     });
   });
 });

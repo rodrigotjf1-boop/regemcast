@@ -15,6 +15,7 @@ import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import { ESTADOS, dddsDaUf } from '../../common/ddd';
 import type { Db } from '../../db/contexto';
 import { campanha, conta, contatoLista, importacao, publicoSalvo } from '../../db/schema';
+import { rastreioDaCampanha } from '../campanha/conversao.regras';
 import { descreverPublico, expressaoPublico } from './publicos';
 import { limitesDosPublicos, publicoValido } from './publicos.service';
 import {
@@ -76,10 +77,32 @@ export interface Origem {
   filtroSemParte?: SQL;
 }
 
-/** O fuso da conta e os números dos perfis: o que as regras precisam para virar SQL. */
-export async function contextoDasRegras(db: Db, contaId: string): Promise<ContextoDasRegras> {
+/**
+ * O fuso da conta e os números dos perfis: o que as regras precisam para virar
+ * SQL. Com a regra "Comprou com o cupom ou o link" (F4b), também o cupom e a
+ * origem de cada campanha já disparada que tem algum, normalizados aqui pela
+ * MESMA regra de "Pela campanha" (`rastreioDaCampanha`).
+ */
+export async function contextoDasRegras(db: Db, contaId: string, regras: readonly RegraDoPublico[] = []): Promise<ContextoDasRegras> {
   const [c] = await db.select({ fuso: conta.timezone }).from(conta).where(eq(conta.id, contaId)).limit(1);
-  return { fuso: c?.fuso || 'America/Sao_Paulo', parametros: await parametrosDaConta(db, contaId) };
+  const ctx: ContextoDasRegras = { fuso: c?.fuso || 'America/Sao_Paulo', parametros: await parametrosDaConta(db, contaId) };
+  if (regras.some((r) => r.campo === 'conv_rastreio')) {
+    const linhas = await db
+      .select({ id: campanha.id, rastreioCupom: campanha.rastreioCupom, rastreioOrigem: campanha.rastreioOrigem, envio: campanha.envio })
+      .from(campanha)
+      .where(
+        and(
+          eq(campanha.contaId, contaId),
+          ne(campanha.status, 'rascunho'),
+          sql`(${campanha.rastreioCupom} is not null or ${campanha.rastreioOrigem} is not null or ${campanha.envio} ? 'cupom')`,
+        ),
+      );
+    ctx.rastreios = linhas
+      .map((l) => ({ campanha: l.id, ...rastreioDaCampanha(l) }))
+      .filter((x) => x.cupom || x.origem)
+      .map(({ campanha: id, cupom, origem }) => ({ campanha: id, cupom, origem }));
+  }
+  return ctx;
 }
 
 /**
@@ -235,7 +258,7 @@ export async function origemDoPublico(db: Db, contaId: string, pedido: PedidoDeO
       if ('erro' in p) throw new BadRequestException(p.erro);
       // A campanha de uma regra da conversão é desta conta e já foi disparada (vale também para o público salvo).
       const nomesDasCampanhas = await exigirCampanhasDasRegras(db, contaId, regras);
-      const ctx = await contextoDasRegras(db, contaId);
+      const ctx = await contextoDasRegras(db, contaId, regras);
       const filtroDasRegras = expressaoDasRegras(regras, ctx);
       const nomeBase = nomeSalvo ? `Público salvo: ${nomeSalvo}` : resumoDasRegras(regras, undefined, nomesDasCampanhas);
       const nome = p.parte ? `${nomeBase} · do ${p.parte.de} ao ${p.parte.ate}` : nomeBase;
