@@ -8,6 +8,7 @@ import {
   IconeCampanha,
   IconeContatos,
   IconeFechar,
+  IconeGrafico,
   IconeMais,
   IconeModelo,
   IconeSetaDireita,
@@ -94,14 +95,24 @@ export default function PaginaCampanhas() {
         titulo="Campanhas"
         descricao="Cada campanha usa um modelo aprovado e mostra, por pessoa, o que de fato aconteceu com a mensagem."
         acao={
-          <Button
-            variante={montando ? 'secundario' : 'primario'}
-            onClick={() => setMontando((v) => !v)}
-            aria-expanded={montando}
-          >
-            {montando ? <IconeFechar /> : <IconeMais />}
-            {montando ? 'Cancelar' : 'Nova campanha'}
-          </Button>
+          <>
+            {/* Os resultados do período (plano de conversão, F6). */}
+            <Link
+              href="/campanhas/resultados"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-borda bg-superficie px-3 py-2 text-sm font-medium text-tinta hover:border-acento"
+            >
+              <IconeGrafico className="h-4 w-4" />
+              Resultados do período
+            </Link>
+            <Button
+              variante={montando ? 'secundario' : 'primario'}
+              onClick={() => setMontando((v) => !v)}
+              aria-expanded={montando}
+            >
+              {montando ? <IconeFechar /> : <IconeMais />}
+              {montando ? 'Cancelar' : 'Nova campanha'}
+            </Button>
+          </>
         }
       />
 
