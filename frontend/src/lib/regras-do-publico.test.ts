@@ -3,11 +3,18 @@ import { describe, it } from 'node:test';
 
 import {
   ajustarParte,
+  comPeriodo,
+  escolherCampanha,
   mesmasRegras,
+  paraATela,
+  paraEnviar,
+  periodoDigitado,
   publicoDasRegras,
+  publicoProntoDaConversao,
   regraNova,
   regrasCompletas,
   tamanhoDaParte,
+  temPublicoProntoDaConversao,
   trocarCampo,
   type RegraNaTela,
 } from './regras-do-publico.ts';
@@ -30,6 +37,9 @@ const CATALOGO: CatalogoDasRegras = {
     { id: 'primeiro_pedido', nome: 'Data do primeiro pedido', grupo: 'Compras', tipo: 'data' },
     { id: 'bairro', nome: 'Bairro', grupo: 'Onde', tipo: 'lista', opcoesDe: 'bairros' },
     { id: 'jeito', nome: 'Jeito de comprar', grupo: 'Onde', tipo: 'lista', opcoes: [{ valor: 'entrega', nome: 'Entrega' }] },
+    { id: 'conv_recebeu', nome: 'Recebeu campanha', grupo: 'Conversão (Cardápio Web)', tipo: 'recebeu' },
+    { id: 'conv_comprou', nome: 'Comprou depois da campanha', grupo: 'Conversão (Cardápio Web)', tipo: 'janela', escopo: true },
+    { id: 'conv_dias', nome: 'Dias até comprar depois da campanha', grupo: 'Conversão (Cardápio Web)', tipo: 'dias', escopo: true },
   ],
   comparacoes: {
     numero: [...NUMERICAS],
@@ -42,6 +52,14 @@ const CATALOGO: CatalogoDasRegras = {
     lista: [
       { valor: '=', nome: 'é' },
       { valor: '!=', nome: 'não é' },
+    ],
+    recebeu: [
+      { valor: '=', nome: 'sim, nos últimos' },
+      { valor: '!=', nome: 'não, nos últimos' },
+    ],
+    janela: [
+      { valor: '=', nome: 'sim, em até' },
+      { valor: '!=', nome: 'não, em até' },
     ],
   },
   maxRegras: 10,
@@ -121,5 +139,71 @@ describe('regras do público na tela', () => {
     assert.deepEqual(ajustarParte(Number.NaN, Number.NaN, null), { de: 1, ate: 1 });
     assert.deepEqual(ajustarParte(10, 20, null), { de: 10, ate: 20 });
     assert.equal(tamanhoDaParte({ de: 101, ate: 600 }), 500);
+  });
+});
+
+describe('regras da conversão na tela', () => {
+  const CAMPANHA = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  it('o campo com escopo nasce com os últimos 60 dias; o que não tem escopo perde o período e a campanha', () => {
+    const r = trocarCampo(CATALOGO, regra('total_pedidos', '>=', '3'), 'conv_comprou');
+    assert.equal(r.comparacao, '=');
+    assert.equal(r.periodo, 60);
+    assert.equal(r.campanha, undefined);
+    const volta = trocarCampo(CATALOGO, { ...r, campanha: CAMPANHA }, 'total_pedidos');
+    assert.equal('periodo' in volta, false);
+    assert.equal('campanha' in volta, false);
+    // "Recebeu campanha" não tem escopo: o valor é o próprio período.
+    assert.equal('periodo' in trocarCampo(CATALOGO, r, 'conv_recebeu'), false);
+  });
+
+  it('entre dois campos com escopo, a campanha escolhida fica', () => {
+    const r = trocarCampo(CATALOGO, { ...regra('conv_comprou', '=', '3'), campanha: CAMPANHA }, 'conv_dias');
+    assert.equal(r.campanha, CAMPANHA);
+    assert.deepEqual(paraEnviar([r])[0].campanha, CAMPANHA);
+    // Dias e dias: "Dias até comprar" e "Dias desde o último pedido" — o valor fica, o escopo sai.
+    const d = trocarCampo(CATALOGO, { ...regra('conv_dias', '<=', '2'), periodo: 30 }, 'dias_ultimo_pedido');
+    assert.equal(d.valor, '2');
+    assert.equal('periodo' in d, false);
+  });
+
+  it('com a campanha, ao servidor vai só ela; voltar a "qualquer campanha" traz o período de antes', () => {
+    const r = escolherCampanha({ ...regra('conv_comprou', '=', '3'), periodo: 30 }, CAMPANHA);
+    assert.deepEqual(paraEnviar([r]), [{ campo: 'conv_comprou', comparacao: '=', valor: '3', campanha: CAMPANHA }]);
+    const qualquer = escolherCampanha(r, '');
+    assert.deepEqual([qualquer.campanha, qualquer.periodo], [undefined, 30]);
+    // Sem período antes (a regra veio do servidor com a campanha): os 60 dias.
+    const doServidor = escolherCampanha(paraATela([{ campo: 'conv_comprou', comparacao: '=', valor: '3', campanha: CAMPANHA }])[0], '');
+    assert.equal(doServidor.periodo, 60);
+    assert.equal(comPeriodo(qualquer, 15).periodo, 15);
+    assert.equal('campanha' in comPeriodo(r, 15), false);
+  });
+
+  it('o período digitado só vale inteiro de 1 a 365', () => {
+    assert.equal(periodoDigitado('30'), 30);
+    assert.equal(periodoDigitado(' 365 '), 365);
+    for (const torto of ['', '0', '366', '2.5', '-3', 'abc', '1e2']) assert.equal(periodoDigitado(torto), null, torto);
+  });
+
+  it('o escopo vai ao servidor e decide se o público salvo ainda vale', () => {
+    const r = { ...regra('conv_comprou', '=', ' 3 '), periodo: 30 };
+    assert.deepEqual(paraEnviar([r]), [{ campo: 'conv_comprou', comparacao: '=', valor: '3', periodo: 30 }]);
+    const c = { ...regra('conv_comprou', '=', '3'), campanha: CAMPANHA };
+    assert.deepEqual(paraEnviar([c]), [{ campo: 'conv_comprou', comparacao: '=', valor: '3', campanha: CAMPANHA }]);
+    const gravada = { campo: 'conv_comprou', comparacao: '=' as const, valor: '3', periodo: 30 };
+    assert.equal(mesmasRegras([r], [gravada]), true);
+    assert.equal(mesmasRegras([{ ...r, periodo: 31 }], [gravada]), false);
+    assert.equal(mesmasRegras([c], [gravada]), false);
+    assert.deepEqual(paraATela([gravada])[0].periodo, 30);
+  });
+
+  it('o público pronto: quem recebeu campanha nos últimos 60 dias, só se o servidor tem o campo', () => {
+    const p = publicoProntoDaConversao(CATALOGO);
+    assert.deepEqual(p?.map(({ campo, comparacao, valor }) => ({ campo, comparacao, valor })), [
+      { campo: 'conv_recebeu', comparacao: '=', valor: '60' },
+    ]);
+    const semConversao = { ...CATALOGO, campos: CATALOGO.campos.filter((c) => !c.id.startsWith('conv_')) };
+    assert.equal(publicoProntoDaConversao(semConversao), null);
+    assert.equal(temPublicoProntoDaConversao(semConversao), false);
   });
 });

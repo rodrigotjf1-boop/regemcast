@@ -5,13 +5,24 @@ import {
   ArrayMinSize,
   IsArray,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
+  IsUUID,
+  Max,
   MaxLength,
+  Min,
   ValidateNested,
 } from 'class-validator';
 
-import { COMPARACOES, IDS_DOS_CAMPOS, MAX_REGRAS, type Comparacao } from '../regras-do-publico';
+import {
+  COMPARACOES,
+  IDS_DOS_CAMPOS,
+  MAX_REGRAS,
+  PERIODO_MAXIMO,
+  PERIODO_PADRAO,
+  type Comparacao,
+} from '../regras-do-publico';
 
 /**
  * Uma regra do público: campo + comparação + valor. A forma é conferida aqui;
@@ -31,6 +42,22 @@ export class RegraDoPublicoDto {
   @IsString({ message: 'O valor da regra é um texto.' })
   @MaxLength(80, { message: 'O valor da regra tem até 80 letras.' })
   valor!: string;
+
+  @ApiProperty({
+    required: false,
+    example: PERIODO_PADRAO,
+    description: `Só nos campos da conversão: as campanhas dos últimos N dias (1 a ${PERIODO_MAXIMO}; sem ele, ${PERIODO_PADRAO}). Não vale com \`campanha\`.`,
+  })
+  @IsOptional()
+  @IsInt({ message: 'O período das campanhas é um número inteiro de dias.' })
+  @Min(1, { message: `O período das campanhas vai de 1 a ${PERIODO_MAXIMO} dias.` })
+  @Max(PERIODO_MAXIMO, { message: `O período das campanhas vai de 1 a ${PERIODO_MAXIMO} dias.` })
+  periodo?: number;
+
+  @ApiProperty({ required: false, description: 'Só nos campos da conversão: uma campanha só (já disparada, desta conta).' })
+  @IsOptional()
+  @IsUUID('4', { message: 'Escolha a campanha da lista.' })
+  campanha?: string;
 }
 
 export class CriarPublicoSalvoDto {

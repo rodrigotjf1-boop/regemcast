@@ -33,7 +33,10 @@ function valorDeExemplo(id: string): string {
   switch (c.tipo) {
     case 'numero':
     case 'dias':
+    case 'janela':
       return '3';
+    case 'recebeu':
+      return '60';
     case 'reais':
       return '80';
     case 'data':
@@ -85,6 +88,43 @@ describe('validarRegras', () => {
     expect(validarRegras(entrada)).toEqual({ erro });
   });
 
+  it('a conversão: o período padrão de 60 dias, a campanha em minúsculas no lugar do período, e o escopo só nos campos que o têm', () => {
+    const campanha = 'AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE';
+    const v = validarRegras([
+      { campo: 'conv_recebeu', comparacao: '=', valor: '60', periodo: 10 },
+      { campo: 'conv_comprou', comparacao: '=', valor: ' 3 ' },
+      { campo: 'conv_comprou', comparacao: '!=', valor: '1', periodo: '7' },
+      { campo: 'conv_dias', comparacao: '<=', valor: '2', periodo: 30, campanha },
+      { campo: 'total_pedidos', comparacao: '>=', valor: '1', periodo: 5, campanha },
+    ]);
+    expect(v).toEqual({
+      regras: [
+        { campo: 'conv_recebeu', comparacao: '=', valor: '60' },
+        { campo: 'conv_comprou', comparacao: '=', valor: '3', periodo: 60 },
+        { campo: 'conv_comprou', comparacao: '!=', valor: '1', periodo: 7 },
+        { campo: 'conv_dias', comparacao: '<=', valor: '2', campanha: campanha.toLowerCase() },
+        { campo: 'total_pedidos', comparacao: '>=', valor: '1' },
+      ],
+    });
+  });
+
+  it.each([
+    [{ campo: 'conv_recebeu', comparacao: '>', valor: '60' }, 'Regra 1: em "Recebeu campanha" a escolha é "sim" ou "não".'],
+    [{ campo: 'conv_comprou', comparacao: '<=', valor: '3' }, 'Regra 1: em "Comprou depois da campanha" a escolha é "sim" ou "não".'],
+    [{ campo: 'conv_recebeu', comparacao: '=', valor: '0' }, 'Regra 1: em "Recebeu campanha", informe os dias, de 1 a 365.'],
+    [{ campo: 'conv_recebeu', comparacao: '=', valor: '366' }, 'Regra 1: em "Recebeu campanha", informe os dias, de 1 a 365.'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '0' }, 'Regra 1: em "Comprou depois da campanha", a janela vai de 1 a 30 dias.'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '31' }, 'Regra 1: em "Comprou depois da campanha", a janela vai de 1 a 30 dias.'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '2.5' }, 'Regra 1: em "Comprou depois da campanha", a janela vai de 1 a 30 dias.'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '3', periodo: 0 }, 'Regra 1: o período das campanhas vai de 1 a 365 dias.'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '3', periodo: 400 }, 'Regra 1: o período das campanhas vai de 1 a 365 dias.'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '3', periodo: 'muitos' }, 'Regra 1: o período das campanhas vai de 1 a 365 dias.'],
+    [{ campo: 'conv_dias', comparacao: '=', valor: '3', campanha: "x' or true --" }, 'Regra 1: escolha a campanha da lista.'],
+    [{ campo: 'conv_dias', comparacao: '=', valor: '3', campanha: 42 }, 'Regra 1: escolha a campanha da lista.'],
+  ])('a conversão recusa %j com a frase da tela', (regra, erro) => {
+    expect(validarRegras([regra])).toEqual({ erro });
+  });
+
   it('diz em qual regra está o problema', () => {
     expect(
       validarRegras([
@@ -130,7 +170,26 @@ describe('as frases da tela', () => {
     [{ campo: 'periodo', comparacao: '!=', valor: 'noite' }, 'Período do dia não é Noite'],
     [{ campo: 'estado', comparacao: '=', valor: 'RJ' }, 'Estado (pelo DDD) é Rio de Janeiro'],
     [{ campo: 'produto', comparacao: '=', valor: 'Pizza calabresa' }, 'Já comprou o produto é Pizza calabresa'],
-  ] as Array<[RegraDoPublico, string]>)('%j → %s', (r, frase) => expect(descreverRegra(r).replace(/ /g, ' ')).toBe(frase));
+  ] as Array<[RegraDoPublico, string]>)('%j → %s', (r, frase) => expect(descreverRegra(r).replace(/\u00a0/g, ' ')).toBe(frase));
+
+  it.each([
+    [{ campo: 'conv_recebeu', comparacao: '=', valor: '60' }, 'Recebeu campanha nos últimos 60 dias'],
+    [{ campo: 'conv_recebeu', comparacao: '!=', valor: '1' }, 'Não recebeu campanha no último dia'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '3', periodo: 60 }, 'Comprou em até 3 dias depois de uma campanha dos últimos 60 dias'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '1', periodo: 1 }, 'Comprou no 1º dia depois de uma campanha do último dia'],
+    [{ campo: 'conv_comprou', comparacao: '!=', valor: '5', periodo: 30 }, 'Não comprou em até 5 dias depois de uma campanha dos últimos 30 dias'],
+    [{ campo: 'conv_dias', comparacao: '<=', valor: '2', periodo: 60 }, 'Dias até comprar depois de uma campanha dos últimos 60 dias ≤ 2 dias'],
+    [{ campo: 'conv_comprou', comparacao: '=', valor: '3', campanha: 'c1' }, 'Comprou em até 3 dias depois da campanha escolhida'],
+  ] as Array<[RegraDoPublico, string]>)('conversão: %j → %s', (r, frase) => expect(descreverRegra(r)).toBe(frase));
+
+  it('a campanha escolhida aparece pelo nome que quem chama passa', () => {
+    const nomes = new Map([['c1', 'Pizza em dobro']]);
+    const r: RegraDoPublico = { campo: 'conv_comprou', comparacao: '!=', valor: '1', campanha: 'c1' };
+    expect(descreverRegra(r, nomes)).toBe('Não comprou no 1º dia depois da campanha “Pizza em dobro”');
+    expect(resumoDasRegras([r, { campo: 'total_pedidos', comparacao: '>=', valor: '2' }], 220, nomes)).toBe(
+      'Não comprou no 1º dia depois da campanha “Pizza em dobro” e Total de pedidos ≥ 2',
+    );
+  });
 
   it('o resumo junta com "e" e corta no tamanho', () => {
     const regras: RegraDoPublico[] = [
@@ -172,6 +231,8 @@ describe('o catálogo', () => {
       expect(NOMES_DAS_COMPARACOES[tipo].map((c) => c.valor)).toEqual([...COMPARACOES]);
     }
     expect(NOMES_DAS_COMPARACOES.lista.map((c) => c.valor)).toEqual(['=', '!=']);
+    expect(NOMES_DAS_COMPARACOES.recebeu.map((c) => c.valor)).toEqual(['=', '!=']);
+    expect(NOMES_DAS_COMPARACOES.janela.map((c) => c.valor)).toEqual(['=', '!=']);
     expect(NOMES_DAS_COMPARACOES.numero.map((c) => c.nome)).toEqual([
       'é igual a',
       'não é igual a',
@@ -190,6 +251,23 @@ describe('o catálogo', () => {
       expect(q.sql).not.toBe('false');
       expect(q.sql).toContain('contato');
     }
+  });
+
+  it('os campos da conversão estão no grupo que diz de onde vêm as vendas, e só os de pedido levam escopo', () => {
+    const daConversao = CAMPOS.filter((c) => c.id.startsWith('conv_'));
+    expect(daConversao.map((c) => [c.id, c.grupo, Boolean(c.escopo)])).toEqual([
+      ['conv_recebeu', 'Conversão (Cardápio Web)', false],
+      ['conv_comprou', 'Conversão (Cardápio Web)', true],
+      ['conv_dias', 'Conversão (Cardápio Web)', true],
+    ]);
+  });
+
+  it('na conversão, a campanha e o período vão como parâmetro', () => {
+    const q = emTexto({ campo: 'conv_comprou', comparacao: '=', valor: '3', campanha: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' });
+    expect(q.params).toContain('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
+    expect(q.sql).not.toContain('aaaaaaaa');
+    const p = emTexto({ campo: 'conv_comprou', comparacao: '=', valor: '3', periodo: 17 });
+    expect(p.params).toEqual(expect.arrayContaining([17, 3]));
   });
 
   it('o valor vai sempre como parâmetro, nunca no texto do SQL', () => {

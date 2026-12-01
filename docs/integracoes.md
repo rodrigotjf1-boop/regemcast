@@ -151,9 +151,39 @@ consultas em `campanha/conversao.consulta.ts`.
 - **Selo** "Vendas do Cardápio Web" (ou do Regem); sem integração de vendas, a
   tela manda ligar em Integrações. A janela ainda aberta e a hora da última
   leitura dos pedidos (a cada 30 min) aparecem.
-- **Próximas fases** (o plano): F2 públicos pela conversão no "Montar com
-  regras"; F3 dicas de intervalo antes de disparar; F4 cupom e origem do link
-  (migration); F5 grupo de controle; F6 resultados do período.
+- **Próximas fases** (o plano): F3 dicas de intervalo antes de disparar; F4
+  cupom e origem do link (migration); F5 grupo de controle; F6 resultados do
+  período.
+
+### Públicos pela conversão (plano de conversão, F2 — sem migration)
+
+Em "Quem recebe → Da base → Montar com regras" (e em Contatos › Públicos
+salvos), o grupo de campos **"Conversão (Cardápio Web)"**, em
+`contato/regras-do-publico.ts`, mais o **público pronto** "quem recebeu
+campanha nos últimos 60 dias" (botão "Usar o público pronto", editável como
+qualquer regra).
+
+- **Recebeu campanha** — sim/não, nos últimos N dias (1 a 365; o valor É o
+  período). Conta a mensagem que chegou (`entregue`/`lida`), pelo dia no fuso da
+  conta: "últimos 60 dias" = de hoje até 60 dias atrás.
+- **Comprou depois da campanha** — sim/não, em até N dias (1 a 30; atalhos 1º
+  dia, até 3, 5 e 10). **"Não"** só conta a campanha cuja janela já terminou:
+  quem recebeu há menos de N dias e não comprou ainda não entra.
+- **Dias até comprar depois da campanha** — o dia (bloco de 24 h) do primeiro
+  pedido; só quem comprou em até 30 dias tem o dado.
+- **Escopo** (os dois de pedido): as campanhas dos últimos N dias (`periodo`,
+  padrão 60) ou **uma campanha só** (`campanha`, o id — só campanha já
+  disparada desta conta; o servidor recusa rascunho e campanha de outra conta,
+  e o público salvo cuja campanha deixou de valer mostra o problema). A frase da
+  regra leva o nome da campanha.
+- **A mesma conta da F1:** primeira entrega de cada campanha, as duas formas do
+  celular por igualdade, janela em blocos de 24 h e último toque. O
+  `conversao-do-publico.pg.spec.ts` confere que "comprou em até N dias depois
+  da campanha X" tem o tamanho do "Compraram" da campanha X, em N = 1, 3, 5, 10
+  e 30.
+- **Contrato:** `periodo` (inteiro 1–365) e `campanha` (uuid) entram no
+  `RegraDoPublicoDto` — o `ValidationPipe` com `forbidNonWhitelisted` recusaria
+  o campo sem decorador (`regra-do-publico.dto.spec.ts`).
 
 ### Hábitos de compra (Fase 4B, migration 032)
 

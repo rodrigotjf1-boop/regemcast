@@ -16,9 +16,12 @@ import { formatarNumero } from '@/lib/formato';
 import {
   ajustarParte,
   mesmasRegras,
+  PERIODO_PADRAO_DA_CONVERSAO,
   paraATela,
   publicoDasRegras,
+  publicoProntoDaConversao,
   regraNova,
+  temPublicoProntoDaConversao,
   regrasCompletas,
   type RegraNaTela,
 } from '@/lib/regras-do-publico';
@@ -135,6 +138,19 @@ export function PublicoComRegras({
     setRegras(paraATela(s.regras));
   }
 
+  /** O público pronto da conversão: troca as regras da tela, como escolher um público salvo. */
+  function usarPublicoPronto() {
+    if (!catalogo) return;
+    const pronto = publicoProntoDaConversao(catalogo);
+    if (!pronto) return;
+    setPainelSalvar(false);
+    setSalvoId(null);
+    setRegras(pronto);
+    setAviso(
+      'Pronto: quem recebeu campanha nos últimos 60 dias. Para separar quem comprou, adicione a regra "Comprou depois da campanha".',
+    );
+  }
+
   function ligarParte(ligada: boolean) {
     setParteLigada(ligada);
     if (ligada) {
@@ -211,6 +227,18 @@ export function PublicoComRegras({
           Salvar estas regras
         </Button>
       </div>
+
+      {temPublicoProntoDaConversao(catalogo) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-dashed border-borda p-3">
+          <p className="min-w-0 flex-1 basis-64 text-xs leading-relaxed text-tinta-suave">
+            <span className="font-medium text-tinta">Público pronto:</span> quem recebeu campanha nos últimos{' '}
+            {PERIODO_PADRAO_DA_CONVERSAO} dias. Depois, filtre por quem comprou — as vendas são as do Cardápio Web.
+          </p>
+          <Button variante="secundario" tamanho="sm" onClick={usarPublicoPronto}>
+            Usar o público pronto
+          </Button>
+        </div>
+      )}
 
       {erroSalvos && <Alerta tom="atencao">Não consegui carregar os públicos salvos: {erroSalvos}</Alerta>}
       {salvo?.problema && salvoQueVale && <Alerta tom="atencao">{salvo.problema}</Alerta>}

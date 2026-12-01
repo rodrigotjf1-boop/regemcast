@@ -10,11 +10,11 @@
  * migration 053, `regras-do-publico.ts`), que os blocos e a porta MCP não usam.
  */
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 
 import { ESTADOS, dddsDaUf } from '../../common/ddd';
 import type { Db } from '../../db/contexto';
-import { conta, contatoLista, importacao, publicoSalvo } from '../../db/schema';
+import { campanha, conta, contatoLista, importacao, publicoSalvo } from '../../db/schema';
 import { descreverPublico, expressaoPublico } from './publicos';
 import { limitesDosPublicos, publicoValido } from './publicos.service';
 import {
@@ -24,6 +24,7 @@ import {
   validarParte,
   validarRegras,
   type ContextoDasRegras,
+  type RegraDoPublico,
   type RegrasDaCampanha,
 } from './regras-do-publico';
 import { SEGMENTOS, descreverSegmentos, expressaoSegmento, type Segmento } from './segmentacao';
@@ -79,6 +80,44 @@ export interface Origem {
 export async function contextoDasRegras(db: Db, contaId: string): Promise<ContextoDasRegras> {
   const [c] = await db.select({ fuso: conta.timezone }).from(conta).where(eq(conta.id, contaId)).limit(1);
   return { fuso: c?.fuso || 'America/Sao_Paulo', parametros: await parametrosDaConta(db, contaId) };
+}
+
+/**
+ * As campanhas que as regras da conversão citam (`campanha`): o nome de cada
+ * uma e as regras (pelo número, a partir de 1) cuja campanha não é desta conta
+ * ou ainda é rascunho — rascunho não tem entrega, e é o único que se apaga.
+ */
+export async function campanhasDasRegras(
+  db: Db,
+  contaId: string,
+  regras: readonly RegraDoPublico[],
+): Promise<{ nomes: Map<string, string>; faltando: number[] }> {
+  const ids = [...new Set(regras.flatMap((r) => (r.campanha ? [r.campanha] : [])))];
+  const nomes = new Map<string, string>();
+  if (ids.length) {
+    const linhas = await db
+      .select({ id: campanha.id, nome: campanha.nome })
+      .from(campanha)
+      .where(and(eq(campanha.contaId, contaId), inArray(campanha.id, ids), ne(campanha.status, 'rascunho')));
+    for (const l of linhas) nomes.set(l.id.toLowerCase(), l.nome);
+  }
+  const faltando = regras.flatMap((r, i) => (r.campanha && !nomes.has(r.campanha) ? [i + 1] : []));
+  return { nomes, faltando };
+}
+
+/** Como `campanhasDasRegras`, mas recusa a regra com campanha que não vale. */
+export async function exigirCampanhasDasRegras(
+  db: Db,
+  contaId: string,
+  regras: readonly RegraDoPublico[],
+): Promise<Map<string, string>> {
+  const { nomes, faltando } = await campanhasDasRegras(db, contaId, regras);
+  if (faltando.length) {
+    throw new BadRequestException(
+      `Regra ${faltando[0]}: a campanha escolhida não está entre as campanhas já disparadas desta conta. Escolha outra.`,
+    );
+  }
+  return nomes;
 }
 
 /** As regras de um público salvo da conta, conferidas de novo (um campo pode ter saído da lista). */
@@ -194,9 +233,11 @@ export async function origemDoPublico(db: Db, contaId: string, pedido: PedidoDeO
       }
       const p = validarParte(pedido.parteDe, pedido.parteAte);
       if ('erro' in p) throw new BadRequestException(p.erro);
+      // A campanha de uma regra da conversão é desta conta e já foi disparada (vale também para o público salvo).
+      const nomesDasCampanhas = await exigirCampanhasDasRegras(db, contaId, regras);
       const ctx = await contextoDasRegras(db, contaId);
       const filtroDasRegras = expressaoDasRegras(regras, ctx);
-      const nomeBase = nomeSalvo ? `Público salvo: ${nomeSalvo}` : resumoDasRegras(regras);
+      const nomeBase = nomeSalvo ? `Público salvo: ${nomeSalvo}` : resumoDasRegras(regras, undefined, nomesDasCampanhas);
       const nome = p.parte ? `${nomeBase} · do ${p.parte.de} ao ${p.parte.ate}` : nomeBase;
       return {
         filtro: p.parte ? expressaoDaParte(contaId, filtroDasRegras, p.parte) : filtroDasRegras,

@@ -735,8 +735,12 @@ export interface PublicoDaCampanha {
   parteAte?: number;
 }
 
-/** O tipo do valor de uma regra: decide a comparação e o campo da tela. */
-export type TipoDoCampoDaRegra = 'numero' | 'reais' | 'dias' | 'data' | 'lista';
+/**
+ * O tipo do valor de uma regra: decide a comparação e o campo da tela.
+ * `recebeu` (sim/não + dias) e `janela` (sim/não + a janela de 1 a 30 dias) são
+ * da conversão.
+ */
+export type TipoDoCampoDaRegra = 'numero' | 'reais' | 'dias' | 'data' | 'lista' | 'recebeu' | 'janela';
 
 /** As seis comparações; a lista só aceita `=` e `!=`. */
 export type ComparacaoDaRegra = '=' | '!=' | '>' | '<' | '>=' | '<=';
@@ -750,6 +754,10 @@ export interface RegraDoPublico {
   campo: string;
   comparacao: ComparacaoDaRegra;
   valor: string;
+  /** Conversão: as campanhas dos últimos N dias (sem `campanha`). */
+  periodo?: number;
+  /** Conversão: uma campanha só (o id). */
+  campanha?: string;
 }
 
 /** Um campo que a regra pode usar, como o servidor descreve (`GET /publicos-salvos/campos`). */
@@ -762,6 +770,8 @@ export interface CampoDaRegra {
   opcoes?: { valor: string; nome: string }[];
   /** As opções que a tela busca na base: os bairros das entregas ou os produtos comprados. */
   opcoesDe?: 'bairros' | 'produtos';
+  /** Conversão: a regra leva de quais campanhas — as dos últimos N dias, ou uma só. */
+  escopo?: boolean;
   /** Uma frase sobre como o campo conta. */
   ajuda?: string;
 }

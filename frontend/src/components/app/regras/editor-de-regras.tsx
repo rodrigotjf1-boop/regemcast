@@ -28,6 +28,7 @@ export function EditorDeRegras({
   const opcoesDaBase = useOpcoesDaBase({
     bairros: regras.some((r) => campoDe(catalogo, r.campo)?.opcoesDe === 'bairros'),
     produtos: regras.some((r) => campoDe(catalogo, r.campo)?.opcoesDe === 'produtos'),
+    campanhas: regras.some((r) => Boolean(campoDe(catalogo, r.campo)?.escopo)),
   });
   const cheio = regras.length >= catalogo.maxRegras;
 
