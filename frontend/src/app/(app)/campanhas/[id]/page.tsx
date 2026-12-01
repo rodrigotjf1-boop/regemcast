@@ -18,6 +18,7 @@ import { FormularioCampanha } from '@/components/app/formulario-campanha';
 import { ConversaoDaCampanha } from '@/components/app/conversao-da-campanha';
 import { CartaoDoCusto } from '@/components/app/custo-na-meta';
 import { AvisoDaSaude } from '@/components/app/saude-da-conta';
+import { AntesDeDisparar } from '@/components/app/antes-de-disparar';
 import { BadgeCampanha, BadgeDestinatario, BarraStatus } from '@/components/app/status-campanha';
 import { TetoDoDisparoAprovado } from '@/components/app/teto-do-disparo';
 import { CabecalhoPagina } from '@/components/ui/cabecalho-pagina';
@@ -74,6 +75,8 @@ export default function PaginaCampanha() {
   const [editando, setEditando] = useState(false);
   const [confirmarExclusao, setConfirmarExclusao] = useState(false);
   const [aviso, setAviso] = useState('');
+  /** Cada recarga da campanha refaz o quadro "Antes de disparar" (o público pode ter mudado na edição). */
+  const [versaoDoQuadro, setVersaoDoQuadro] = useState(0);
 
   const carregar = useCallback(async () => {
     if (!id) return;
@@ -83,6 +86,7 @@ export default function PaginaCampanha() {
       const [c, d] = await Promise.all([campanhas.detalhe(id), campanhas.destinatarios(id)]);
       setCampanha(c);
       setDestinatarios(d);
+      setVersaoDoQuadro((v) => v + 1);
     } catch (e) {
       setErro(mensagemDoErro(e));
     } finally {
@@ -573,6 +577,9 @@ export default function PaginaCampanha() {
 
       {/* Antes de disparar ou de retomar: o que a Meta aponta na conta, se aponta. */}
       {(podeDisparar || podeRetomar) && <AvisoDaSaude />}
+
+      {/* O que já aconteceu com quem vai receber, e as dicas de intervalo (plano de conversão, F3). */}
+      {(podeDisparar || podeRetomar) && <AntesDeDisparar campanhaId={campanha.id} versao={versaoDoQuadro} />}
 
       <section aria-label="Resultado" className="escalonado grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Estatistica

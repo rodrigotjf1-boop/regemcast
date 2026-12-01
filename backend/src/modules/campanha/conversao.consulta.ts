@@ -15,6 +15,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 
 import { gemeoEmSql } from '../../common/telefone-sql';
+import type { LinhaDoRitmo } from './antes-de-disparar.regras';
 import type { LinhaDaCurva } from './conversao.regras';
 
 type Executor = { execute: (q: SQL) => Promise<unknown> };
@@ -41,8 +42,12 @@ export const TOTAIS_ZERADOS: TotaisDaConversao = {
   ultimaEntrega: null,
 };
 
-/** A atribuição inteira até `na_janela` (cada pedido de quem recebeu, com o dia e se foi de outra campanha). */
-function atribuicao(contaId: string, campanhas: readonly string[], janela: number): SQL {
+/**
+ * A atribuição inteira até `na_janela` (cada pedido de quem recebeu, com o dia e se foi de outra campanha).
+ * `soAsEntregas` restringe as entregas que contam (sobre `d`, a linha de `campanha_destinatario`) — o ritmo
+ * de compra (F3) usa só as que já tiveram a janela inteira; o último toque continua olhando todas.
+ */
+function atribuicao(contaId: string, campanhas: readonly string[], janela: number, soAsEntregas?: SQL): SQL {
   const ids = sql.join(
     campanhas.map((id) => sql`${id}::uuid`),
     sql`, `,
@@ -65,6 +70,7 @@ function atribuicao(contaId: string, campanhas: readonly string[], janela: numbe
          and d.campanha_id in (${ids})
          and d.status in ('entregue', 'lida')
          and coalesce(d.entregue_em, d.lida_em) is not null
+         ${soAsEntregas ? sql`and ${soAsEntregas}` : sql``}
     ),
     pessoas as materialized (
       -- Cada contato vale por UMA entrega da campanha (a mais antiga): o mesmo celular nas duas formas não conta duas vezes.
@@ -158,6 +164,39 @@ export async function curvaDaConversao(db: Executor, contaId: string, campanhaId
     faturamentoCentavos: Number(l.faturamento),
     novosCompradores: Number(l.novos),
   }));
+}
+
+/**
+ * O ritmo de compra da loja (F3): os pedidos depois das campanhas, por dia desde a entrega, com a MESMA
+ * atribuição da F1 (último toque, blocos de 24 h). Só as mensagens que saíram nos últimos `periodo` dias e
+ * cuja janela já fechou (entregues há `janela` dias ou mais): a campanha de ontem ainda não teve o 5º dia,
+ * e puxaria o ritmo para o começo. O `enviada_em` limita pelo índice `(conta_id, enviada_em)`.
+ */
+export async function ritmoDaConversao(db: Executor, contaId: string, periodo: number, janela: number): Promise<LinhaDoRitmo[]> {
+  const naAmostra = sql`d.enviada_em > now() - make_interval(days => ${periodo})
+         and coalesce(d.entregue_em, d.lida_em) <= now() - make_interval(days => ${janela})`;
+  const ids = (await db.execute(sql`
+    select distinct d.campanha_id::text as id
+      from campanha_destinatario d
+     where d.conta_id = ${contaId}
+       and d.status in ('entregue', 'lida')
+       and ${naAmostra}
+  `)) as { rows: Array<{ id: string }> };
+  if (!ids.rows.length) return [];
+  const r = (await db.execute(sql`
+    ${atribuicao(
+      contaId,
+      ids.rows.map((l) => l.id),
+      janela,
+      naAmostra,
+    )}
+    select dia, count(*)::int as pedidos
+      from na_janela
+     where not de_outra
+     group by dia
+     order by dia
+  `)) as { rows: Array<{ dia: number; pedidos: number }> };
+  return r.rows.map((l) => ({ dia: Number(l.dia), pedidos: Number(l.pedidos) }));
 }
 
 /** De onde vêm as vendas desta conta, e até quando o Cardápio Web foi lido. */

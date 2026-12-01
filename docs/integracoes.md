@@ -185,6 +185,52 @@ qualquer regra).
   `RegraDoPublicoDto` — o `ValidationPipe` com `forbidNonWhitelisted` recusaria
   o campo sem decorador (`regra-do-publico.dto.spec.ts`).
 
+### Antes de disparar (plano de conversão, F3 — sem migration)
+
+No detalhe da campanha em **rascunho** ou **pausada**, o quadro "Antes de
+disparar", logo abaixo do aviso da saúde da conta. Rota
+`GET /campanhas/:id/antes-de-disparar` (400 para a campanha que já saiu). Só
+lê; as dicas são **regras fixas, sem IA e sem custo** (decisão D6), em
+`campanha/antes-de-disparar.regras.ts`; as leituras em
+`campanha/antes-de-disparar.consulta.ts` e `ritmoDaConversao`
+(`conversao.consulta.ts`). A tela só escreve e põe o link.
+
+- **Quem conta:** os `pendente` da campanha (quem ainda vai receber).
+- **Recebeu marketing nas últimas 24 h, em 3 e em 7 dias:** a MESMA regra do
+  descanso no envio (`recebeuMarketingRecente`) — outra campanha de marketing
+  (ou sem categoria gravada), enviada, entregue ou lida, pelo `enviada_em`, em
+  blocos de 24 h; a que está saindo agora conta como agora; falha não conta; as
+  duas formas do celular. O teste com Postgres compara as duas em 1, 2, 3, 5, 7
+  e 10 dias.
+- **Quantos o descanso tira:** o descanso DESTA campanha (copiado da conta ao
+  montar). Sem descanso (liberado ao montar, ou a conta estava em 0), a dica
+  conta quem recebeu nos últimos dias do descanso da conta (3, se ela também
+  está em 0).
+- **Ritmo de compra da loja:** a conta da F1 (último toque, 24 h), só com as
+  mensagens que saíram nos últimos 60 dias e foram entregues há 10 dias ou mais
+  (a janela inteira já passou). O dia em que os pedidos acumulados chegam a 8
+  em cada 10 → **intervalo sugerido = esse dia + 1**. Com menos de 20 pedidos o
+  ritmo não se afirma; sem fonte de vendas, a dica manda ligar o Cardápio Web.
+  Quem recebeu dentro do intervalo e o descanso não tira vira atenção — no
+  rascunho, com o caminho para deixar de fora ("Recebeu campanha" — não, nos
+  últimos N dias, da F2).
+- **131049** (limite de marketing por pessoa): quem do público teve uma
+  mensagem segurada nas últimas 24 h (a Meta pede esperar ao menos 24 h antes
+  de mandar de novo — "Per-user marketing template limits", conferida em
+  30/11/2026; o limite é adaptativo, pelo quanto a pessoa lê e pelo volume da
+  caixa dela) e a taxa da conta: o marketing aceito nos últimos 30 dias × o
+  segurado (a falha pelo aviso de entrega mantém o `enviada_em`).
+- **Qualidade do número:** a do número pronto (`registrado`); com mais de um, a
+  PIOR — o envio pega qualquer um. Textos da tela do WhatsApp e de Regras.
+- **Desempenho:** uma consulta para o público inteiro; cada pessoa pelo índice
+  `(conta_id, telefone_e164)` nas duas formas. A campanha entra por `left
+  join`, que fixa essa ordem: com `join`, antes de as estatísticas da tabela
+  `campanha` serem atualizadas, o plano lia o índice da campanha uma vez por
+  campanha da conta para cada pessoa (2.000 pessoas × 11 campanhas = 0,8 s,
+  contra 0,1 s; medido com EXPLAIN ANALYZE como `regemcast_app`). O teste com
+  Postgres confere o plano (no máximo uma leitura do índice do telefone por
+  forma do celular de cada pessoa).
+
 ### Hábitos de compra (Fase 4B, migration 032)
 
 Regras em `contato/habitos.ts`. A migration 032 preencheu quem já tinha compras

@@ -1315,6 +1315,36 @@ export interface ConversaoDasCampanhas {
   campanhas: Record<string, ResumoDaConversao>;
 }
 
+/** Uma dica do "Antes de disparar": a frase pronta do servidor; `tela` é aonde ela manda (a tela escreve o link). */
+export interface DicaAntesDeDisparar {
+  chave: string;
+  tom: 'atencao' | 'informacao' | 'ok';
+  texto: string;
+  tela: 'conta' | 'integracoes' | null;
+}
+
+/** `GET /campanhas/:id/antes-de-disparar` (plano de conversão, F3). Espelho de `AntesDeDisparar` no servidor. */
+export interface AntesDeDisparar {
+  /** Quem ainda vai receber. */
+  publico: number;
+  marketing: boolean;
+  /** Receberam marketing de outra campanha nas últimas 24 h, em 3 e em 7 dias. */
+  recebeuMarketing: Array<{ dias: number; pessoas: number }>;
+  descanso: { dias: number | null; tira: number };
+  ritmo: {
+    periodoDias: number;
+    janelaDias: number;
+    pedidos: number;
+    porDia: Array<{ dia: number; pedidos: number; acumulado: number }>;
+    diaDosOitenta: number | null;
+    intervaloDias: number | null;
+  } | null;
+  vendas: SituacaoDasVendas;
+  limiteDaMeta: { periodoDias: number; enviadas: number; seguradas: number; seguradasDoPublico24h: number };
+  qualidade: { numero: QualidadeNumero; lidaEm: string | null } | null;
+  dicas: DicaAntesDeDisparar[];
+}
+
 /** `GET /auth/cadastro` — o cadastro direto (CADASTRO_ABERTO) e a vaga da semana. */
 export interface SituacaoDoCadastro {
   aberto: boolean;

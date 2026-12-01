@@ -56,6 +56,15 @@ export class CampanhaController {
     return this.servico.conversao(usuario.contaId, id, janela);
   }
 
+  /**
+   * "Antes de disparar" (F3): quanto do público recebeu marketing há pouco, quantos o descanso tira, o ritmo de
+   * compra da loja, o que a Meta segurou (131049) e a qualidade do número — com as dicas. Rascunho ou pausada.
+   */
+  @Get(':id/antes-de-disparar')
+  antesDeDisparar(@UsuarioAtual() usuario: UsuarioAutenticado, @Param('id', ParseUUIDPipe) id: string) {
+    return this.servico.antesDeDisparar(usuario.contaId, id);
+  }
+
   @Get(':id')
   detalhe(
     @UsuarioAtual() usuario: UsuarioAutenticado,
