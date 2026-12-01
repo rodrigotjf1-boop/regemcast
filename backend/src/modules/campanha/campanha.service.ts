@@ -87,9 +87,23 @@ import {
 import { TelemetriaService } from '../telemetria/telemetria.service';
 import type { CriarCampanhaDto } from './dto/criar-campanha.dto';
 import type { EditarCampanhaDto } from './dto/editar-campanha.dto';
+import { limiteDaMeta, publicoAntesDeDisparar, qualidadeDoNumero } from './antes-de-disparar.consulta';
+import {
+  DIAS_DO_RECEBEU,
+  dicasAntesDeDisparar,
+  LIMITE_PERIODO_DIAS,
+  montarRitmo,
+  recebeuAte,
+  RITMO_JANELA_DIAS,
+  RITMO_PERIODO_DIAS,
+  type Dica,
+  type QualidadeDoNumero,
+  type RitmoDaLoja,
+} from './antes-de-disparar.regras';
 import { conferirCashbackDaFila } from './cashback-da-fila';
 import {
   curvaDaConversao,
+  ritmoDaConversao,
   situacaoDasVendas,
   totaisDaConversao,
   TOTAIS_ZERADOS,
@@ -649,6 +663,26 @@ const NOME_DO_ARQUIVO: Record<TipoDeMidia, string> = { image: 'a imagem', video:
 export interface ConversaoDaCampanha extends ResumoDaConversao {
   vendas: SituacaoDasVendas;
   curva: DiaDaCurva[];
+}
+
+/** O quadro "Antes de disparar" (plano de conversão, F3): os números e as dicas, por regra fixa. */
+export interface AntesDeDisparar {
+  /** Quem ainda vai receber: os pendentes da campanha. */
+  publico: number;
+  /** Modelo de marketing (ou sem categoria gravada): o descanso e o limite por pessoa da Meta valem. */
+  marketing: boolean;
+  /** Quantos do público receberam marketing de outra campanha nas últimas 24 h, em 3 e em 7 dias. */
+  recebeuMarketing: Array<{ dias: number; pessoas: number }>;
+  /** O descanso desta campanha (nulo = sem descanso) e quantos ele tira hoje. */
+  descanso: { dias: number | null; tira: number };
+  /** Nulo: a conta não tem de onde ler vendas. */
+  ritmo: RitmoDaLoja | null;
+  vendas: SituacaoDasVendas;
+  /** O marketing que a Meta aceitou nos últimos 30 dias e quanto ela segurou (131049). */
+  limiteDaMeta: { periodoDias: number; enviadas: number; seguradas: number; seguradasDoPublico24h: number };
+  /** A qualidade do número que envia; nulo sem número pronto. */
+  qualidade: { numero: QualidadeDoNumero; lidaEm: Date | null } | null;
+  dicas: Dica[];
 }
 
 /** A conversão das campanhas da lista, na mesma janela. */
@@ -2700,6 +2734,52 @@ export class CampanhaService {
       .limit(100);
 
     return this.comContagens(linhas);
+  }
+
+  /**
+   * O quadro "Antes de disparar" (plano de conversão, F3) da campanha que ainda
+   * não saiu ou está pausada: o que já aconteceu com quem vai receber e com a
+   * conta, e as dicas por regra fixa (`antes-de-disparar.regras.ts`). Só lê.
+   */
+  async antesDeDisparar(contaId: string, campanhaId: string): Promise<AntesDeDisparar> {
+    const c = await this.buscar(contaId, campanhaId);
+    if (c.status !== 'rascunho' && c.status !== 'pausada') {
+      throw new BadRequestException('O quadro "Antes de disparar" vale para a campanha que ainda não saiu ou que está pausada.');
+    }
+    const status = c.status;
+    // Sem categoria gravada (campanhas antigas) conta como marketing, como no descanso do envio.
+    const marketing = (c.modeloCategoria ?? 'MARKETING').toUpperCase() === 'MARKETING';
+    // A transação do pedido (o interceptador já abriu a da conta), em sequência: uma conexão só.
+    const db = this.ctx.db;
+    const [config] = await db.select({ dias: conta.descansoMarketingDias }).from(conta).where(eq(conta.id, contaId)).limit(1);
+    const publico = await publicoAntesDeDisparar(db, contaId, c.id);
+    const vendas = await situacaoDasVendas(db, contaId);
+    const semVendas = !vendas.cardapioWeb && vendas.fontes.length === 0;
+    const ritmo = semVendas ? null : montarRitmo(await ritmoDaConversao(db, contaId, RITMO_PERIODO_DIAS, RITMO_JANELA_DIAS));
+    const limite = await limiteDaMeta(db, contaId);
+    const numero = await qualidadeDoNumero(db, contaId);
+    const descansoDias = c.descansoDias && c.descansoDias > 0 ? c.descansoDias : null;
+    return {
+      publico: publico.publico,
+      marketing,
+      recebeuMarketing: DIAS_DO_RECEBEU.map((dias) => ({ dias, pessoas: recebeuAte(publico.recebeu, dias) })),
+      descanso: { dias: descansoDias, tira: descansoDias && marketing ? recebeuAte(publico.recebeu, descansoDias) : 0 },
+      ritmo,
+      vendas,
+      limiteDaMeta: { periodoDias: LIMITE_PERIODO_DIAS, ...limite, seguradasDoPublico24h: publico.seguradas24h },
+      qualidade: numero ? { numero: numero.qualidade, lidaEm: numero.em } : null,
+      dicas: dicasAntesDeDisparar({
+        publico: publico.publico,
+        status,
+        marketing,
+        recebeu: publico.recebeu,
+        descansoDias,
+        descansoDaConta: config?.dias ?? 0,
+        ritmo,
+        limite: { ...limite, seguradasDoPublico24h: publico.seguradas24h },
+        qualidade: numero?.qualidade ?? null,
+      }),
+    };
   }
 
   /**

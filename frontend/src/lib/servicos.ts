@@ -11,7 +11,7 @@
  * campo a mais no corpo não é ignorado — é 400 na cara do usuário.
  */
 import { api, enderecoDaApi } from './api';
-import type { AjusteDeVideo, ConversaoDaCampanha, ConversaoDasCampanhas, DadosDoCadastro, SituacaoDoCadastro, ProporcaoDoVideo, SituacaoDmsGraph, SituacaoCardapioWeb, SituacaoRegem, Segmento, ResumoSegmentos, ParametrosSegmentacao,
+import type { AjusteDeVideo, AntesDeDisparar, ConversaoDaCampanha, ConversaoDasCampanhas, DadosDoCadastro, SituacaoDoCadastro, ProporcaoDoVideo, SituacaoDmsGraph, SituacaoCardapioWeb, SituacaoRegem, Segmento, ResumoSegmentos, ParametrosSegmentacao,
   AlvoDePublico,
   ImportacaoDaBase,
   OrcamentoDeDisparos,
@@ -337,6 +337,9 @@ export const campanhas = {
   /** `GET /campanhas/:id/conversao?janela=N` — as vendas depois da campanha (1 a 30 dias). */
   conversao: (id: string, janela: number) =>
     api.get<ConversaoDaCampanha>(`/campanhas/${id}/conversao?janela=${encodeURIComponent(String(janela))}`),
+
+  /** `GET /campanhas/:id/antes-de-disparar` — o quadro com as dicas, para o rascunho e a pausada (F3). */
+  antesDeDisparar: (id: string) => api.get<AntesDeDisparar>(`/campanhas/${id}/antes-de-disparar`),
 
   /** `GET /campanhas/conversao?janela=N` — as vendas das campanhas da lista, numa ida. */
   conversaoDaLista: (janela: number) =>
