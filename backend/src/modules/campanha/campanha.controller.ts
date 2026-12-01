@@ -7,6 +7,7 @@ import { CampanhaService } from './campanha.service';
 import { CriarCampanhaDto } from './dto/criar-campanha.dto';
 import { EditarCampanhaDto } from './dto/editar-campanha.dto';
 import { PreviaDoPublicoDto } from './dto/publico-da-campanha.dto';
+import { RastreioDaCampanhaDto } from './dto/rastreio-da-campanha.dto';
 
 /**
  * Criar e disparar são rotas separadas de propósito.
@@ -44,6 +45,26 @@ export class CampanhaController {
   @Get('conversao')
   conversaoDaLista(@UsuarioAtual() usuario: UsuarioAutenticado, @Query('janela') janela?: string) {
     return this.servico.conversaoDaLista(usuario.contaId, janela);
+  }
+
+  /**
+   * As origens de link (o "Identificador de Origem" do Cardápio Web) que já
+   * apareceram nos pedidos dos últimos 90 dias, para escolher a da campanha (F4).
+   * Antes de `:id`.
+   */
+  @Get('origens-do-link')
+  origensDoLink(@UsuarioAtual() usuario: UsuarioAutenticado) {
+    return this.servico.origensDoLink(usuario.contaId);
+  }
+
+  /** O cupom e a origem do link que a campanha divulga (F4), em qualquer situação: só muda a conta das vendas. */
+  @Patch(':id/rastreio')
+  definirRastreio(
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RastreioDaCampanhaDto,
+  ) {
+    return this.servico.definirRastreio(usuario.contaId, usuario.id, id, dto);
   }
 
   /** As vendas depois de uma campanha: os totais, a curva dia a dia e o retorno sobre o custo na Meta. */

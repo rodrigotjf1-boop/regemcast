@@ -151,9 +151,9 @@ consultas em `campanha/conversao.consulta.ts`.
 - **Selo** "Vendas do Cardápio Web" (ou do Regem); sem integração de vendas, a
   tela manda ligar em Integrações. A janela ainda aberta e a hora da última
   leitura dos pedidos (a cada 30 min) aparecem.
-- **Próximas fases** (o plano): F3 dicas de intervalo antes de disparar; F4
-  cupom e origem do link (migration); F5 grupo de controle; F6 resultados do
-  período.
+- **Fases seguintes** (o plano): F3 dicas de intervalo antes de disparar e F4
+  cupom e origem do link (seções abaixo); F5 grupo de controle; F6 resultados
+  do período.
 
 ### Públicos pela conversão (plano de conversão, F2 — sem migration)
 
@@ -230,6 +230,50 @@ lê; as dicas são **regras fixas, sem IA e sem custo** (decisão D6), em
   contra 0,1 s; medido com EXPLAIN ANALYZE como `regemcast_app`). O teste com
   Postgres confere o plano (no máximo uma leitura do índice do telefone por
   forma do celular de cada pessoa).
+
+### Pela campanha: cupom e origem do link (plano de conversão, F4a — migration 054)
+
+"Compraram" conta quem comprou DEPOIS da campanha; o cupom e o link dizem quem
+comprou POR CAUSA dela. Regras em `common/rastreio.ts` (uma normalização para o
+pedido e para a campanha), `campanha/conversao.regras.ts`
+(`rastreioDaCampanha`) e `campanha/conversao.consulta.ts` (`pelaCampanha`,
+`origensDoLink`).
+
+- **No pedido** (`GET /orders/{id}`, doc "Consultar detalhes do pedido",
+  conferida em 01/12/2026): `discounts[]` com `category = coupon` e
+  `coupon_code` → `compra.cupons` (os códigos sem espaço, em maiúsculas, sem
+  repetir, até 10; o cupom aplicado sozinho não tem código); `customer_origin`
+  (texto livre, "diferentes versões do link do cardápio digital", ex. `insta`)
+  → `compra.origem`, como veio. `NULL` em `cupons` = pedido lido antes da 054
+  (não se sabe); `{}` = lido, sem cupom. As compras do Regem ficam `NULL`.
+  **Não há releitura dos pedidos antigos** (a API tem limite): conta a partir da
+  054, e a tela diz quantos pedidos da janela foram lidos antes.
+- **A origem do link na loja:** Cardápio Web → menu lateral **Ver meus links** →
+  **Catálogo Web** → **Identificador de Origem** → **+** ("Nome da origem do
+  pedido", "Parâmetro do link", "Código do identificador") → **Salvar**, e o
+  link copiado vai na bio, no WhatsApp, no anúncio (ajuda oficial
+  "Identificador de Origem", lida em 01/12/2026). A ajuda NÃO diz qual dos
+  textos chega em `customer_origin`: por isso a campanha escolhe a origem entre
+  as que **já apareceram nos pedidos** (`GET /campanhas/origens-do-link`, 90
+  dias, a mais usada primeiro) — ou digita. A digitada vira a grafia de uma
+  origem conhecida se for a mesma sem ligar para maiúsculas (comparada no
+  código, V52); o banco compara por igualdade.
+- **Na campanha:** `rastreio_cupom` e `rastreio_origem`, gravados por
+  `PATCH /campanhas/:id/rastreio` (em qualquer situação — só muda a conta das
+  vendas; ausente mantém, vazio limpa; auditoria `campanha.rastreio`). Sem
+  cupom informado, vale o do botão "copiar código" da mensagem
+  (`envio.cupom.codigo`).
+- **A conta "pela campanha"** (no bloco "Vendas depois da campanha", campo
+  `rastreio` de `GET /campanhas/:id/conversao`): os pedidos de quem RECEBEU, na
+  janela, com o cupom OU a origem — a mesma atribuição da F1 (primeira entrega,
+  duas formas do celular, 24 h), **sem o último toque**: o cupom e o link são
+  prova. O que também cai numa campanha entregue depois é contado à parte
+  (`tambemEmOutra`); pedido com o cupom de quem não recebeu não conta.
+- **Calibração (V36):** os exemplos da documentação vêm com `customer_origin:
+  null`. Depois do deploy, a lista de origens mostra o texto real que o
+  Cardápio Web manda; conferir na primeira loja com um Identificador de Origem.
+- **Próxima parte (F4b):** a regra "Comprou com o cupom ou o link da campanha"
+  no Montar com regras.
 
 ### Hábitos de compra (Fase 4B, migration 032)
 

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { PelaCampanha } from '@/components/app/pela-campanha';
 import { Alerta } from '@/components/ui/alerta';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -151,7 +152,13 @@ export function ConversaoDaCampanha({ campanhaId }: { campanhaId: string }) {
             ))}
           </div>
         ) : (
-          <Resultado dados={dados} />
+          <>
+            <Resultado dados={dados} />
+            {/* Pela campanha (F4): o cupom e o link — só com fonte de vendas, e editável mesmo sem entrega ainda. */}
+            {dados.vendas.cardapioWeb || dados.vendas.fontes.length ? (
+              <PelaCampanha campanhaId={campanhaId} rastreio={dados.rastreio} aoSalvar={() => setTentativa((t) => t + 1)} />
+            ) : null}
+          </>
         )}
       </div>
     </Card>

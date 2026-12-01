@@ -87,6 +87,7 @@ import {
 import { TelemetriaService } from '../telemetria/telemetria.service';
 import type { CriarCampanhaDto } from './dto/criar-campanha.dto';
 import type { EditarCampanhaDto } from './dto/editar-campanha.dto';
+import { chaveDaOrigem, normalizarCupom, normalizarOrigem } from '../../common/rastreio';
 import { limiteDaMeta, publicoAntesDeDisparar, qualidadeDoNumero } from './antes-de-disparar.consulta';
 import {
   DIAS_DO_RECEBEU,
@@ -103,13 +104,25 @@ import {
 import { conferirCashbackDaFila } from './cashback-da-fila';
 import {
   curvaDaConversao,
+  origensDoLink,
+  pelaCampanha,
+  PELA_CAMPANHA_ZERADA,
   ritmoDaConversao,
   situacaoDasVendas,
   totaisDaConversao,
   TOTAIS_ZERADOS,
+  type PelaCampanha,
   type SituacaoDasVendas,
 } from './conversao.consulta';
-import { lerJanela, montarCurva, resumoDaConversao, type DiaDaCurva, type ResumoDaConversao } from './conversao.regras';
+import {
+  lerJanela,
+  montarCurva,
+  rastreioDaCampanha,
+  resumoDaConversao,
+  type DiaDaCurva,
+  type RastreioDaCampanha,
+  type ResumoDaConversao,
+} from './conversao.regras';
 import { decidir, momentoNoFuso, type RegraDeEnvio } from './janela';
 import { rotuloDoPublico, type OrigemDaCampanha } from './rotulo-do-publico';
 import {
@@ -663,7 +676,12 @@ const NOME_DO_ARQUIVO: Record<TipoDeMidia, string> = { image: 'a imagem', video:
 export interface ConversaoDaCampanha extends ResumoDaConversao {
   vendas: SituacaoDasVendas;
   curva: DiaDaCurva[];
+  /** O cupom e a origem do link desta campanha e os pedidos que os usaram na janela (F4). */
+  rastreio: RastreioDaCampanha & PelaCampanha;
 }
+
+/** As origens de link que já apareceram nos pedidos (para escolher a da campanha). */
+export const DIAS_DAS_ORIGENS = 90;
 
 /** O quadro "Antes de disparar" (plano de conversão, F3): os números e as dicas, por regra fixa. */
 export interface AntesDeDisparar {
@@ -2795,11 +2813,62 @@ export class CampanhaService {
     const custo = await custoDaCampanha(this.ctx.db, contaId, c);
     const totais = (await totaisDaConversao(this.ctx.db, contaId, [c.id], janela)).get(c.id) ?? TOTAIS_ZERADOS;
     const resumo = resumoDaConversao(janela, totais, custo);
+    const rastreio = rastreioDaCampanha(c);
     return {
       ...resumo,
       vendas: await situacaoDasVendas(this.ctx.db, contaId),
       curva: montarCurva(janela, await curvaDaConversao(this.ctx.db, contaId, c.id, janela), resumo.investido.centavos),
+      rastreio: { ...rastreio, ...(totais.entregues ? await pelaCampanha(this.ctx.db, contaId, c.id, janela, rastreio) : PELA_CAMPANHA_ZERADA) },
     };
+  }
+
+  /**
+   * O cupom e a origem do link que a campanha divulga (F4) — para separar quem
+   * comprou PELA campanha. Em qualquer situação: não muda o envio, só a conta das
+   * vendas. Ausente mantém; vazio ou nulo limpa. A origem digitada vira a grafia
+   * de uma origem que já apareceu nos pedidos, se for a mesma sem ligar para
+   * maiúsculas — o banco compara por igualdade (V52).
+   */
+  async definirRastreio(
+    contaId: string,
+    usuarioId: string,
+    campanhaId: string,
+    dto: { cupom?: string | null; origem?: string | null },
+  ): Promise<RastreioDaCampanha> {
+    const c = await this.buscar(contaId, campanhaId);
+    const db = this.ctx.db;
+    const cupom = dto.cupom === undefined ? c.rastreioCupom : normalizarCupom(dto.cupom);
+    let origem = dto.origem === undefined ? c.rastreioOrigem : normalizarOrigem(dto.origem);
+    if (origem && dto.origem !== undefined) {
+      const chave = chaveDaOrigem(origem);
+      const r = await db.execute(sql`
+        select origem from compra
+         where conta_id = ${contaId} and origem is not null
+         group by origem
+         limit 500
+      `);
+      const conhecida = (r.rows as Array<{ origem: string }>).find((l) => chaveDaOrigem(l.origem) === chave);
+      if (conhecida) origem = conhecida.origem;
+    }
+    await db
+      .update(campanha)
+      .set({ rastreioCupom: cupom, rastreioOrigem: origem })
+      .where(and(eq(campanha.id, c.id), eq(campanha.contaId, contaId)));
+    await this.auditoria.registrar({
+      contaId,
+      atorTipo: 'usuario',
+      atorUsuarioId: usuarioId,
+      acao: 'campanha.rastreio',
+      entidade: 'campanha',
+      entidadeId: c.id,
+      detalhe: { de: { cupom: c.rastreioCupom, origem: c.rastreioOrigem }, para: { cupom, origem } },
+    });
+    return rastreioDaCampanha({ ...c, rastreioCupom: cupom, rastreioOrigem: origem });
+  }
+
+  /** As origens de link que já apareceram nos pedidos da conta (últimos 90 dias), para escolher a da campanha. */
+  async origensDoLink(contaId: string): Promise<Array<{ origem: string; pedidos: number; ultimoEm: Date }>> {
+    return origensDoLink(this.ctx.db, contaId, DIAS_DAS_ORIGENS);
   }
 
   /**

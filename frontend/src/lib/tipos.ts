@@ -1304,9 +1304,36 @@ export interface DiaDaConversao {
   roiAcumulado: number | null;
 }
 
+/** O cupom e a origem do link da campanha (F4). Espelho de `RastreioDaCampanha` no servidor. */
+export interface RastreioDaCampanha {
+  /** O cupom que conta: o informado ou, sem ele, o do botão "copiar código". */
+  cupom: string | null;
+  cupomDoBotao: boolean;
+  origem: string | null;
+}
+
+/** Os pedidos da janela com o cupom ou o link da campanha (F4). Espelho de `PelaCampanha`. */
+export interface PelaCampanha {
+  pedidos: number;
+  compradores: number;
+  faturamentoCentavos: number;
+  porCupom: number;
+  porOrigem: number;
+  tambemEmOutra: number;
+  semInformacao: number;
+}
+
+/** `GET /campanhas/origens-do-link` — as origens que já apareceram nos pedidos. */
+export interface OrigemDoLink {
+  origem: string;
+  pedidos: number;
+  ultimoEm: string;
+}
+
 export interface ConversaoDaCampanha extends ResumoDaConversao {
   vendas: SituacaoDasVendas;
   curva: DiaDaConversao[];
+  rastreio: RastreioDaCampanha & PelaCampanha;
 }
 
 export interface ConversaoDasCampanhas {

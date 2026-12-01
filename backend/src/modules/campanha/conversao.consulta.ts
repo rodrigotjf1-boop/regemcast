@@ -83,6 +83,7 @@ function atribuicao(contaId: string, campanhas: readonly string[], janela: numbe
     ),
     na_janela as (
       select p.campanha_id, p.entrega_id, p.em, x.id as compra_id, x.feita_em, x.valor_centavos,
+             x.fonte, x.cupons, x.origem,
              greatest(1, ceil(extract(epoch from (x.feita_em - p.em)) / 86400))::int as dia,
              (${tocou(sql`p.tel`)} or (p.tel2 is not null and ${tocou(sql`p.tel2`)})) as de_outra
         from pessoas p
@@ -197,6 +198,92 @@ export async function ritmoDaConversao(db: Executor, contaId: string, periodo: n
      order by dia
   `)) as { rows: Array<{ dia: number; pedidos: number }> };
   return r.rows.map((l) => ({ dia: Number(l.dia), pedidos: Number(l.pedidos) }));
+}
+
+/** Os pedidos da janela que provam a campanha: o cupom dela ou a origem do link dela (F4). */
+export interface PelaCampanha {
+  pedidos: number;
+  compradores: number;
+  faturamentoCentavos: number;
+  /** Quantos desses pedidos usaram o cupom (e quantos vieram pela origem — um pedido pode ter os dois). */
+  porCupom: number;
+  porOrigem: number;
+  /** Desses pedidos, os que também caem numa campanha entregue depois desta (o último toque daria a ela). */
+  tambemEmOutra: number;
+  /** Pedidos do Cardápio Web na janela lidos antes da migration 054: não se sabe o cupom nem a origem. */
+  semInformacao: number;
+}
+
+export const PELA_CAMPANHA_ZERADA: PelaCampanha = {
+  pedidos: 0,
+  compradores: 0,
+  faturamentoCentavos: 0,
+  porCupom: 0,
+  porOrigem: 0,
+  tambemEmOutra: 0,
+  semInformacao: 0,
+};
+
+/**
+ * Os pedidos de quem recebeu, na janela, com o cupom ou a origem da campanha —
+ * a MESMA atribuição da F1 (primeira entrega, duas formas do celular, janela em
+ * 24 h), sem o último toque: o cupom e o link provam de onde veio o pedido. O
+ * cupom e a origem chegam JÁ normalizados (`common/rastreio.ts`); o banco só
+ * compara por igualdade.
+ */
+export async function pelaCampanha(
+  db: Executor,
+  contaId: string,
+  campanhaId: string,
+  janela: number,
+  rastreio: { cupom: string | null; origem: string | null },
+): Promise<PelaCampanha> {
+  const r = (await db.execute(sql`
+    ${atribuicao(contaId, [campanhaId], janela)},
+    marcados as (
+      select n.*,
+             (${rastreio.cupom}::text is not null and ${rastreio.cupom}::text = any(coalesce(n.cupons, '{}'::text[]))) as por_cupom,
+             (${rastreio.origem}::text is not null and n.origem = ${rastreio.origem}::text) as por_origem
+        from na_janela n
+    )
+    select count(*) filter (where por_cupom or por_origem)::int as pedidos,
+           count(distinct entrega_id) filter (where por_cupom or por_origem)::int as compradores,
+           coalesce(sum(valor_centavos) filter (where por_cupom or por_origem), 0)::bigint::text as faturamento,
+           count(*) filter (where por_cupom)::int as por_cupom,
+           count(*) filter (where por_origem)::int as por_origem,
+           count(*) filter (where (por_cupom or por_origem) and de_outra)::int as tambem_em_outra,
+           count(*) filter (where fonte = 'cardapioweb' and cupons is null)::int as sem_informacao
+      from marcados
+  `)) as {
+    rows: Array<{ pedidos: number; compradores: number; faturamento: string; por_cupom: number; por_origem: number; tambem_em_outra: number; sem_informacao: number }>;
+  };
+  const l = r.rows[0];
+  if (!l) return PELA_CAMPANHA_ZERADA;
+  return {
+    pedidos: Number(l.pedidos),
+    compradores: Number(l.compradores),
+    faturamentoCentavos: Number(l.faturamento),
+    porCupom: Number(l.por_cupom),
+    porOrigem: Number(l.por_origem),
+    tambemEmOutra: Number(l.tambem_em_outra),
+    semInformacao: Number(l.sem_informacao),
+  };
+}
+
+/** As origens de link que já apareceram nos pedidos da conta nos últimos `dias`, da mais usada para a menos (F4). */
+export async function origensDoLink(db: Executor, contaId: string, dias: number): Promise<Array<{ origem: string; pedidos: number; ultimoEm: Date }>> {
+  const r = (await db.execute(sql`
+    select origem, count(*)::int as pedidos,
+           to_char(max(feita_em) at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as ultimo
+      from compra
+     where conta_id = ${contaId}
+       and origem is not null
+       and feita_em > now() - make_interval(days => ${dias})
+     group by origem
+     order by count(*) desc, origem
+     limit 50
+  `)) as { rows: Array<{ origem: string; pedidos: number; ultimo: string }> };
+  return r.rows.map((l) => ({ origem: l.origem, pedidos: Number(l.pedidos), ultimoEm: new Date(l.ultimo) }));
 }
 
 /** De onde vêm as vendas desta conta, e até quando o Cardápio Web foi lido. */
