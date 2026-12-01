@@ -1,6 +1,43 @@
 import { BadRequestException } from '@nestjs/common';
 
-import { contandoAte, JANELA_PADRAO, lerJanela, montarCurva, resumoDaConversao, retornoDoInvestido } from './conversao.regras';
+import {
+  contandoAte,
+  JANELA_PADRAO,
+  lerJanela,
+  montarCurva,
+  rastreioDaCampanha,
+  resumoDaConversao,
+  retornoDoInvestido,
+} from './conversao.regras';
+
+describe('rastreioDaCampanha — o cupom e a origem que provam a campanha (F4)', () => {
+  const envioComBotao = { cupom: { indice: 0, codigo: 'promo15' } };
+
+  it('o cupom informado na tela vence o do botão; os dois normalizados', () => {
+    expect(rastreioDaCampanha({ rastreioCupom: ' sexta 10 ', rastreioOrigem: null, envio: envioComBotao })).toEqual({
+      cupom: 'SEXTA10',
+      cupomDoBotao: false,
+      origem: null,
+    });
+  });
+
+  it('sem cupom informado, vale o do botão "copiar código" da mensagem', () => {
+    expect(rastreioDaCampanha({ rastreioCupom: null, rastreioOrigem: ' insta ', envio: envioComBotao })).toEqual({
+      cupom: 'PROMO15',
+      cupomDoBotao: true,
+      origem: 'insta',
+    });
+  });
+
+  it('sem nada: nem cupom nem origem', () => {
+    expect(rastreioDaCampanha({ rastreioCupom: '', rastreioOrigem: '', envio: null })).toEqual({ cupom: null, cupomDoBotao: false, origem: null });
+    expect(rastreioDaCampanha({ rastreioCupom: null, rastreioOrigem: null, envio: { cabecalho: { tipo: 'texto' } } })).toEqual({
+      cupom: null,
+      cupomDoBotao: false,
+      origem: null,
+    });
+  });
+});
 
 describe('janela da conversão', () => {
   it('ausente vale o padrão; os botões e o "Personalizar" de 1 a 30', () => {

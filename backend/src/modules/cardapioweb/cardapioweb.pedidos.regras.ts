@@ -17,6 +17,7 @@
  * fica fora — o cliente é do marketplace e o telefone vem mascarado), com
  * telefone utilizável. O resto é ignorado e contado.
  */
+import { cuponsDoPedido, normalizarOrigem } from '../../common/rastreio';
 import { telefoneDoCliente } from './cardapioweb.regras';
 
 /** Pedido como o histórico e a consulta periódica devolvem. */
@@ -40,6 +41,10 @@ export interface PedidoDetalhe extends PedidoResumo {
   customer?: { id?: number | string | null; name?: string | null; phone?: string | null; ddi?: string | null } | null;
   delivery_address?: { neighborhood?: string | null } | null;
   items?: Array<{ name?: string | null; quantity?: number | string | null; total_price?: number | string | null }> | null;
+  /** Os descontos; o cupom é `category = coupon` com `coupon_code` (F4). */
+  discounts?: Array<{ category?: string | null; coupon_code?: string | null }> | null;
+  /** O "Identificador de Origem" do link do cardápio que o cliente usou — texto livre ("insta"), ou nulo (F4). */
+  customer_origin?: string | null;
 }
 
 /** Canais cujo cliente é do marketplace (telefone mascarado, termos do marketplace). */
@@ -68,6 +73,10 @@ export interface CompraNormalizada {
   bairro: string | null;
   itens: ItemDaCompra[];
   atualizadaNaFonte: Date | null;
+  /** Os códigos de cupom do pedido, normalizados; vazio = sem cupom (F4). */
+  cupons: string[];
+  /** A origem do link (`customer_origin`), como veio; nula sem origem (F4). */
+  origem: string | null;
 }
 
 export type MotivoIgnorado = 'nao_fechado' | 'marketplace' | 'sem_telefone' | 'sem_data';
@@ -135,6 +144,8 @@ export function compraDoPedido(p: PedidoDetalhe): CompraNormalizada | { ignorado
     bairro: texto(p.delivery_address?.neighborhood, 80),
     itens,
     atualizadaNaFonte: data(p.updated_at),
+    cupons: cuponsDoPedido(p.discounts),
+    origem: normalizarOrigem(p.customer_origin),
   };
 }
 

@@ -17,6 +17,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 
 import { emPartes } from '../../common/em-partes';
+import { listaDeTextoSql } from '../../common/rastreio';
 import { gemeoDoCelular } from '../../common/telefone';
 import type { Db } from '../../db/contexto';
 import { periodoPreferidoSql, refazerProdutos } from './habitos';
@@ -37,6 +38,10 @@ export interface CompraParaGravar {
   bairro: string | null;
   itens: unknown[];
   atualizadaNaFonte: Date | null;
+  /** Os códigos de cupom do pedido, normalizados (migration 054). Ausente = a fonte não informa (fica nulo). */
+  cupons?: string[] | null;
+  /** A origem do link do pedido (migration 054). Ausente = a fonte não informa. */
+  origem?: string | null;
 }
 
 export interface ContatoDoTelefone {
@@ -89,12 +94,14 @@ export async function gravarCompras(
   let novas = 0;
   for (const parte of emPartes([...linhas], 200)) {
     const r = await db.execute(sql`
-      insert into compra (conta_id, contato_id, fonte, id_externo, feita_em, valor_centavos, tipo, canal, bairro, itens, atualizada_na_fonte)
+      insert into compra (conta_id, contato_id, fonte, id_externo, feita_em, valor_centavos, tipo, canal, bairro, itens, atualizada_na_fonte,
+                          cupons, origem)
       values ${sql.join(
         parte.map(
           ({ compra: c, contatoId }) =>
             sql`(${contaId}, ${contatoId}, ${fonte}, ${c.idExterno}, ${c.feitaEm}, ${c.valorCentavos}, ${c.tipo},
-                 ${c.canal}, ${c.bairro}, ${JSON.stringify(c.itens)}::jsonb, ${c.atualizadaNaFonte})`,
+                 ${c.canal}, ${c.bairro}, ${JSON.stringify(c.itens)}::jsonb, ${c.atualizadaNaFonte},
+                 ${listaDeTextoSql(c.cupons)}, ${c.origem ?? null}::text)`,
         ),
         sql`, `,
       )}
@@ -106,7 +113,9 @@ export async function gravarCompras(
              canal = excluded.canal,
              bairro = excluded.bairro,
              itens = excluded.itens,
-             atualizada_na_fonte = excluded.atualizada_na_fonte
+             atualizada_na_fonte = excluded.atualizada_na_fonte,
+             cupons = excluded.cupons,
+             origem = excluded.origem
        where compra.atualizada_na_fonte is distinct from excluded.atualizada_na_fonte
           or compra.contato_id <> excluded.contato_id
       returning contato_id, (xmax = 0) as nova

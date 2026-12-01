@@ -15,8 +15,31 @@
  *   (`custoDaCampanha`); a fatura da Meta é a palavra final (D4).
  * - **ROAS** = retorno ÷ investido; **ROI** = (retorno − investido) ÷ investido.
  *   Os dois sobre o FATURAMENTO, não sobre o lucro: a margem da loja não está aqui.
+ * - **Pela campanha** (F4): o pedido de quem recebeu, na janela, que usou o
+ *   cupom da campanha ou veio pela origem do link dela. O cupom e o link são
+ *   prova — aqui não vale o último toque; o que também cai numa campanha mais
+ *   nova é contado à parte, para a tela dizer.
  */
 import { BadRequestException } from '@nestjs/common';
+
+import { normalizarCupom, normalizarOrigem } from '../../common/rastreio';
+import { lerPlano } from '../meta/envio.regras';
+
+/** O cupom e a origem que provam que o pedido veio desta campanha. */
+export interface RastreioDaCampanha {
+  /** O cupom que conta: o informado na tela ou, sem ele, o do botão "copiar código" da mensagem. */
+  cupom: string | null;
+  /** O cupom é o do botão da mensagem (ninguém informou outro). */
+  cupomDoBotao: boolean;
+  /** A origem do link (o "Identificador de Origem" do Cardápio Web). */
+  origem: string | null;
+}
+
+export function rastreioDaCampanha(c: { rastreioCupom: string | null; rastreioOrigem: string | null; envio: unknown }): RastreioDaCampanha {
+  const informado = normalizarCupom(c.rastreioCupom);
+  const doBotao = informado ? null : normalizarCupom(lerPlano(c.envio)?.cupom?.codigo);
+  return { cupom: informado ?? doBotao, cupomDoBotao: Boolean(doBotao), origem: normalizarOrigem(c.rastreioOrigem) };
+}
 
 /** As janelas que a tela oferece em botão; "Personalizar" aceita qualquer número de 1 a `JANELA_MAXIMA`. */
 export const JANELAS_SUGERIDAS = [1, 3, 5, 10] as const;

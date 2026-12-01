@@ -626,6 +626,13 @@ export const campanha = pgTable('campanha', {
   retomarEm: timestamp('retomar_em', { withTimezone: true }),
   /** Descanso desta campanha, copiado da conta ao criar; nulo = sem descanso (migration 031). */
   descansoDias: integer('descanso_dias'),
+  /**
+   * O cupom e a origem do link que a campanha divulga (migration 054), para
+   * separar quem comprou PELA campanha. Nulos = nenhum; o cupom do botão
+   * "copiar código" (`envio.cupom`) vale sozinho.
+   */
+  rastreioCupom: text('rastreio_cupom'),
+  rastreioOrigem: text('rastreio_origem'),
   /** De onde saiu o público (migration 033; `regras` na 053): lista | numeros | base | importacao | perfil | publico | regiao | regras. */
   publicoOrigem: text('publico_origem'),
   /** O nome do público no cartão ("Toda a base", "Pedem à noite"…); nulo para lista e números. */
@@ -1186,6 +1193,13 @@ export const compra = pgTable('compra', {
   /** [{ n: nome, q: quantidade, v: centavos }] */
   itens: jsonb('itens').notNull().default(sql`'[]'::jsonb`),
   atualizadaNaFonte: timestamp('atualizada_na_fonte', { withTimezone: true }),
+  /**
+   * Os códigos dos cupons do pedido, normalizados (migration 054). Nulo = pedido
+   * lido antes da 054 (não se sabe); vazio = lido, sem cupom.
+   */
+  cupons: text('cupons').array(),
+  /** O "Identificador de Origem" do link que o cliente usou (`customer_origin`), como veio (migration 054). */
+  origem: text('origem'),
   criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
   atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

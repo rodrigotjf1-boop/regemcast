@@ -384,5 +384,7 @@ descrever('"Antes de disparar" contra o Postgres', () => {
     expect(leituras.length).toBeGreaterThan(0);
     expect(leituras.every((l) => l.indice === 'idx_campanha_destinatario_telefone')).toBe(true);
     expect(leituras.reduce((s, l) => s + l.loops, 0)).toBeLessThanOrEqual(2 * 2000);
-  });
+    // O prazo do TESTE cobre montar 22 mil linhas, os `analyze` e o EXPLAIN no banco recém-criado (cache frio passou
+    // dos 5 s padrão); o limite da CONSULTA continua sendo o `ms < 1500` acima.
+  }, 60_000);
 });

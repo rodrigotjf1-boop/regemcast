@@ -11,7 +11,7 @@
  * campo a mais no corpo não é ignorado — é 400 na cara do usuário.
  */
 import { api, enderecoDaApi } from './api';
-import type { AjusteDeVideo, AntesDeDisparar, ConversaoDaCampanha, ConversaoDasCampanhas, DadosDoCadastro, SituacaoDoCadastro, ProporcaoDoVideo, SituacaoDmsGraph, SituacaoCardapioWeb, SituacaoRegem, Segmento, ResumoSegmentos, ParametrosSegmentacao,
+import type { AjusteDeVideo, AntesDeDisparar, OrigemDoLink, RastreioDaCampanha, ConversaoDaCampanha, ConversaoDasCampanhas, DadosDoCadastro, SituacaoDoCadastro, ProporcaoDoVideo, SituacaoDmsGraph, SituacaoCardapioWeb, SituacaoRegem, Segmento, ResumoSegmentos, ParametrosSegmentacao,
   AlvoDePublico,
   ImportacaoDaBase,
   OrcamentoDeDisparos,
@@ -337,6 +337,13 @@ export const campanhas = {
   /** `GET /campanhas/:id/conversao?janela=N` — as vendas depois da campanha (1 a 30 dias). */
   conversao: (id: string, janela: number) =>
     api.get<ConversaoDaCampanha>(`/campanhas/${id}/conversao?janela=${encodeURIComponent(String(janela))}`),
+
+  /** `PATCH /campanhas/:id/rastreio` — o cupom e a origem do link da campanha (F4). Ausente mantém; vazio limpa. */
+  definirRastreio: (id: string, dados: { cupom?: string | null; origem?: string | null }) =>
+    api.patch<RastreioDaCampanha>(`/campanhas/${id}/rastreio`, dados),
+
+  /** `GET /campanhas/origens-do-link` — as origens de link que já apareceram nos pedidos (90 dias). */
+  origensDoLink: () => api.get<OrigemDoLink[]>('/campanhas/origens-do-link'),
 
   /** `GET /campanhas/:id/antes-de-disparar` — o quadro com as dicas, para o rascunho e a pausada (F3). */
   antesDeDisparar: (id: string) => api.get<AntesDeDisparar>(`/campanhas/${id}/antes-de-disparar`),

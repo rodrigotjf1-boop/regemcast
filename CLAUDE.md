@@ -165,6 +165,13 @@ Detalhe e o porquê em `docs/marca.md`; fonte da verdade em `kit/LEIA-ME.md`.
   GRAVADAS quando recebe `publicoSalvoId`. A parte (do X ao Y) numera quem pode
   receber, na ordem de chegada. A origem `regras` fica fora da porta MCP
   (`ORIGENS_DA_TELA` × `ORIGENS_DO_PUBLICO`). Detalhe em [`docs/whatsapp.md`](docs/whatsapp.md).
+- **Cupom e origem do link (migration 054): uma normalização só**
+  (`common/rastreio.ts`) para o pedido (`compra.cupons`, `compra.origem`) e a
+  campanha (`rastreio_cupom`, `rastreio_origem`); o código normaliza e o banco
+  compara por igualdade (V52). `compra.cupons` nulo = pedido lido antes da 054
+  (não se sabe), vazio = sem cupom. "Pela campanha" é de quem recebeu, na
+  janela, com o cupom OU a origem, sem o último toque. Detalhe em
+  [`docs/integracoes.md`](docs/integracoes.md).
 - **Cashback do Cardápio Web (migration 034): uma regra de "válido" só**
   (`contato/cashback.ts`, positivo e não vencido, o dia do vencimento vale
   inteiro no fuso da conta) para públicos, Contatos, Integrações, prévia,

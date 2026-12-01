@@ -28,6 +28,9 @@ const EXEMPLO: PedidoDetalhe = {
     { name: '', quantity: 1, total_price: 5 },
     { name: 'Brinde', quantity: 0, total_price: 0 },
   ],
+  // Como no exemplo da documentação (conferido em 01/12/2026): sem desconto e sem origem.
+  discounts: [],
+  customer_origin: null,
 };
 
 describe('compraDoPedido', () => {
@@ -44,7 +47,23 @@ describe('compraDoPedido', () => {
       bairro: 'Tijuca',
       itens: [{ n: 'Hamburguer', q: 2, v: 10380 }],
       atualizadaNaFonte: new Date('2023-06-25T10:40:34.207-03:00'),
+      cupons: [],
+      origem: null,
     });
+  });
+
+  it('o cupom (discounts com category = coupon e código) e a origem do link (customer_origin) — F4', () => {
+    const c = compraDoPedido({
+      ...EXEMPLO,
+      discounts: [
+        { category: 'other', coupon_code: null },
+        { category: 'coupon', coupon_code: ' sexta10 ' },
+      ],
+      customer_origin: '  insta ',
+    });
+    expect(c).toMatchObject({ cupons: ['SEXTA10'], origem: 'insta' });
+    // Pedido de quem não usou cupom nem link: lido, sem nada — vazio, não nulo.
+    expect(compraDoPedido({ ...EXEMPLO, discounts: undefined, customer_origin: undefined })).toMatchObject({ cupons: [], origem: null });
   });
 
   it('só pedido FECHADO conta', () => {
