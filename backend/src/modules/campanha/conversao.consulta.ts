@@ -270,6 +270,64 @@ export async function pelaCampanha(
   };
 }
 
+/**
+ * As compras do grupo de controle (F5) na janela: quem foi sorteado para NÃO
+ * receber, contado a partir da PRIMEIRA entrega da campanha (é quando quem
+ * recebeu começou a poder comprar por causa dela), em blocos de 24 h, com o
+ * mesmo último toque de "Compraram": o pedido que teve outra campanha entregue
+ * à pessoa no meio não conta. O contato é o do sorteio; o telefone nas duas
+ * formas, por igualdade (V85). Sem entrega ainda: o grupo, sem compras.
+ */
+export async function vendasDoControle(
+  db: Executor,
+  contaId: string,
+  campanhaId: string,
+  janela: number,
+): Promise<{ pessoas: number; compradores: number; pedidos: number; faturamentoCentavos: number }> {
+  const tocou = (forma: SQL) => sql`exists (
+    select 1 from campanha_destinatario o
+     where o.conta_id = ${contaId}
+       and o.telefone_e164 = ${forma}
+       and o.campanha_id <> ${campanhaId}
+       and o.status in ('entregue', 'lida')
+       and coalesce(o.entregue_em, o.lida_em) > i.em
+       and coalesce(o.entregue_em, o.lida_em) < x.feita_em
+  )`;
+  const r = (await db.execute(sql`
+    with inicio as materialized (
+      select min(coalesce(d.entregue_em, d.lida_em)) as em
+        from campanha_destinatario d
+       where d.conta_id = ${contaId} and d.campanha_id = ${campanhaId} and d.status in ('entregue', 'lida')
+    ),
+    grupo as materialized (
+      select g.contato_id, g.telefone_e164 as tel, ${gemeoEmSql(sql`g.telefone_e164`)} as tel2
+        from campanha_controle g
+       where g.conta_id = ${contaId} and g.campanha_id = ${campanhaId}
+    ),
+    pedidos as (
+      select g.contato_id, x.valor_centavos
+        from grupo g
+        cross join inicio i
+        join compra x on x.conta_id = ${contaId} and x.contato_id = g.contato_id
+         and x.feita_em > i.em and x.feita_em <= i.em + make_interval(days => ${janela})
+       where not ${tocou(sql`g.tel`)}
+         and not (g.tel2 is not null and ${tocou(sql`g.tel2`)})
+    )
+    select (select count(*)::int from grupo) as pessoas,
+           count(distinct contato_id)::int as compradores,
+           count(*)::int as pedidos,
+           coalesce(sum(valor_centavos), 0)::bigint::text as faturamento
+      from pedidos
+  `)) as { rows: Array<{ pessoas: number; compradores: number; pedidos: number; faturamento: string }> };
+  const l = r.rows[0];
+  return {
+    pessoas: Number(l?.pessoas ?? 0),
+    compradores: Number(l?.compradores ?? 0),
+    pedidos: Number(l?.pedidos ?? 0),
+    faturamentoCentavos: Number(l?.faturamento ?? 0),
+  };
+}
+
 /** As origens de link que já apareceram nos pedidos da conta nos últimos `dias`, da mais usada para a menos (F4). */
 export async function origensDoLink(db: Executor, contaId: string, dias: number): Promise<Array<{ origem: string; pedidos: number; ultimoEm: Date }>> {
   const r = (await db.execute(sql`

@@ -285,6 +285,37 @@ pedido e para a campanha), `campanha/conversao.regras.ts`
   O teste com Postgres confere que "sim" da campanha X = as pessoas de "Pela
   campanha" da X (V74), e a lista do público salvo conta com a regra.
 
+### Grupo de controle (plano de conversão, F5 — migration 055)
+
+"Compraram" conta quem comprou depois da campanha — inclusive quem compraria
+de qualquer jeito. O grupo de controle separa o que ela trouxe A MAIS. Regras
+em `campanha/controle.regras.ts`; a conta em `conversao.consulta.ts`
+(`vendasDoControle`).
+
+- **Opcional e desligado:** "Guardar 10% do público como grupo de controle" no
+  "Montar campanha" (`grupoDeControle` em criar e editar; a porta MCP e o app
+  não mandam = sem grupo). Só lista ou público da base (números digitados não
+  são contatos: 400), com pelo menos **200 pessoas** no público (recebem +
+  controle; com menos, a diferença seria acaso: 400). No rascunho, ligar ou
+  desligar só junto com o público (o sorteio é da montagem); depois de
+  disparada, não muda.
+- **O sorteio:** na montagem, de uma vez, no banco: `hashtext(campanha:contato)`
+  módulo 100 abaixo de 10 — fixo (montar de novo a mesma campanha dá o mesmo
+  grupo), sem depender da ordem. Quem saiu fica fora dos dois; quem está sem
+  WhatsApp não vai para o controle (não poderia receber).
+- **Tabela própria** `campanha_controle` (RLS na mesma migration): quem está nela
+  nunca entra na fila — o envio, as contagens (`total`), o custo, a aprovação do
+  teto e a porta MCP não mudam. O resumo da campanha traz `grupoDeControle`
+  (`percentual`, `pessoas`).
+- **A comparação** (`controle` em `GET /campanhas/:id/conversao`): o grupo é
+  contado a partir da PRIMEIRA entrega da campanha, na mesma janela de 24 h,
+  com o mesmo último toque de "Compraram" (o pedido com outra campanha entregue
+  no meio não conta), o telefone nas duas formas por igualdade. A diferença das
+  taxas (quem recebeu: compradores ÷ entregues; controle: compradores ÷
+  pessoas), os compradores a mais (a diferença × entregues, nunca negativo) e o
+  teste das duas proporções a 95% (|z| ≥ 1,96 → "não é acaso"). Grupo com menos
+  de 100 pessoas: a tela avisa.
+
 ### Hábitos de compra (Fase 4B, migration 032)
 
 Regras em `contato/habitos.ts`. A migration 032 preencheu quem já tinha compras

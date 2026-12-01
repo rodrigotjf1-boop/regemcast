@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 
 import { ArquivoDaCampanha } from '@/components/app/arquivo-da-campanha';
 import { CustoDaPrevia } from '@/components/app/custo-na-meta';
+import { GrupoDeControle } from '@/components/app/grupo-de-controle';
 import { JANELA_VAZIA, JanelaEnvio, janelaParaEnvio, problemaDosTetos, type Janela } from '@/components/app/janela-envio';
 import { IconeMais } from '@/components/app/icones';
 import { PublicoDaBase } from '@/components/app/publico-da-base';
@@ -204,6 +205,8 @@ export function FormularioCampanha({
   /** Por que a prévia não veio: com as regras, é por aqui que a regra recusada pelo servidor aparece. */
   const [erroDaPrevia, setErroDaPrevia] = useState('');
   const [ignorarDescanso, setIgnorarDescanso] = useState(false);
+  /** Grupo de controle (F5): nasce desligado; no rascunho, como foi montado. */
+  const [grupoDeControle, setGrupoDeControle] = useState(Boolean(campanha?.grupoDeControle));
   const { sessao } = useSessao();
   const ehDono = sessao.usuario.papel === 'dono';
   const [origens, setOrigens] = useState<VariavelDeLista['origem'][]>([]);
@@ -502,6 +505,8 @@ export function FormularioCampanha({
         ...(!editando && ehDono && ignorarDescanso ? { ignorarDescanso: true } : {}),
         ...(publico !== 'numeros'
           ? {
+              // O grupo de controle (F5) sempre explícito com o público: o sorteio é feito ao montar.
+              grupoDeControle,
               ...(publico === 'lista' ? { listaId } : { daBase: daBase! }),
               variaveisLista: Array.from({ length: nVars }, (_, i) => ({
                 origem: origens[i] ?? 'fixo',
@@ -911,6 +916,10 @@ export function FormularioCampanha({
                 </label>
               )}
             </div>
+          )}
+
+          {publico !== 'numeros' && podeTrocarConteudo && (
+            <GrupoDeControle ligado={grupoDeControle} aoMudar={setGrupoDeControle} publico={alcance} />
           )}
 
           {publico !== 'numeros' && alvo && <CustoDaPrevia custo={previa?.custo} />}

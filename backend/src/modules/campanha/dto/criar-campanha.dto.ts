@@ -252,4 +252,13 @@ export class CriarCampanhaDto {
   @IsOptional()
   @IsBoolean({ message: 'Informe se a campanha ignora o descanso com sim ou não.' })
   ignorarDescanso?: boolean;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Grupo de controle (plano de conversão, F5): 10% do público, sorteados, NÃO recebem — para medir quanto a campanha vende a mais. Só lista ou público da base, com pelo menos 200 pessoas. Ausente = sem grupo.',
+  })
+  @IsOptional()
+  @IsBoolean({ message: 'Informe o grupo de controle com sim ou não.' })
+  grupoDeControle?: boolean;
 }

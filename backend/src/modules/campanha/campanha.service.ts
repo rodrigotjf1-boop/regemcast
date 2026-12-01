@@ -34,7 +34,7 @@ import { paraCloudApi } from '../../common/telefone';
 import { formasDosContatos, gemeoEmSql } from '../../common/telefone-sql';
 import { env } from '../../config/env';
 import { ContextoDb } from '../../db/contexto';
-import { acaoPedido, assinatura, campanha, campanhaDestinatario, conta, contatoLista, modelo as modeloLocal, usuario as usuarioDaConta, waNumero } from '../../db/schema';
+import { acaoPedido, assinatura, campanha, campanhaControle, campanhaDestinatario, conta, contatoLista, modelo as modeloLocal, usuario as usuarioDaConta, waNumero } from '../../db/schema';
 import { anotarTetoNoPedido, cancelarPedidosAbertos, pedidoAbertoDaCampanha, pedidoEmVigor, travarCampanha } from '../aprovacao/aprovacao.consulta';
 import { paradaNoTeto, pausaNoTeto, saiPeloPedido, temPedidoAberto } from '../aprovacao/aprovacao.regras';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -103,6 +103,13 @@ import {
 } from './antes-de-disparar.regras';
 import { conferirCashbackDaFila } from './cashback-da-fila';
 import {
+  compararComControle,
+  CONTROLE_PERCENTUAL,
+  exigirTamanhoDoControle,
+  sorteioDoControle,
+  type ComparacaoComControle,
+} from './controle.regras';
+import {
   curvaDaConversao,
   origensDoLink,
   pelaCampanha,
@@ -111,6 +118,7 @@ import {
   situacaoDasVendas,
   totaisDaConversao,
   TOTAIS_ZERADOS,
+  vendasDoControle,
   type PelaCampanha,
   type SituacaoDasVendas,
 } from './conversao.consulta';
@@ -509,6 +517,8 @@ interface PublicoMontado {
   variaveis: VariavelDaLista[] | null;
   /** O público montado com regras: as regras e a parte que valeram (a foto) e o público salvo. Nulo nas outras origens. */
   regras: (RegrasDaCampanha & { publicoSalvoId: string | null }) | null;
+  /** Quantos foram para o grupo de controle (F5); 0 sem grupo. */
+  controle: number;
 }
 
 /** As colunas das regras (migration 053): preenchidas na origem `regras`, limpas nas outras (a edição pode trocar a origem). */
@@ -635,6 +645,8 @@ export interface ResumoCampanha {
   espera: EsperaDaCampanha | null;
   /** Quantas pessoas responderam à mensagem (só o fato; o texto não é guardado). */
   respondidas: number;
+  /** O grupo de controle (F5): quanto do público e quantas pessoas NÃO recebem; nulo = sem grupo. Fora de `total`. */
+  grupoDeControle: { percentual: number; pessoas: number } | null;
   /** O descanso desta campanha, em dias; nulo = sem descanso. */
   descansoDias: number | null;
   /** O produto que montou a campanha pela porta MCP (ex.: `liame`); nulo = uma pessoa, na tela. */
@@ -678,6 +690,8 @@ export interface ConversaoDaCampanha extends ResumoDaConversao {
   curva: DiaDaCurva[];
   /** O cupom e a origem do link desta campanha e os pedidos que os usaram na janela (F4). */
   rastreio: RastreioDaCampanha & PelaCampanha;
+  /** Quem recebeu × o grupo de controle (F5), na mesma janela; nulo sem grupo de controle. */
+  controle: ComparacaoComControle | null;
 }
 
 /** As origens de link que já apareceram nos pedidos (para escolher a da campanha). */
@@ -816,7 +830,12 @@ export class CampanhaService {
       })
       .returning({ id: campanha.id });
 
-    const publico = await this.montarPublico(contaId, criada!.id, { ...dto, variavelCabecalho: envio.variavelCabecalho });
+    const publico = await this.montarPublico(contaId, criada!.id, {
+      ...dto,
+      variavelCabecalho: envio.variavelCabecalho,
+      // O grupo de controle (F5) só quando pedido; a porta MCP e o app não pedem.
+      controlePercentual: dto.grupoDeControle === true ? CONTROLE_PERCENTUAL : null,
+    });
     const totalDestinatarios = publico.total;
 
     await this.ctx.db
@@ -826,6 +845,7 @@ export class CampanhaService {
         publicoOrigem: publico.origem,
         publicoRotulo: publico.rotulo,
         variaveisLista: publico.variaveis,
+        controlePercentual: publico.controle > 0 ? CONTROLE_PERCENTUAL : null,
         ...regrasParaGravar(publico),
       })
       .where(eq(campanha.id, criada!.id));
@@ -851,6 +871,7 @@ export class CampanhaService {
         publicoRotulo: publico.rotulo,
         descansoDias,
         descansoLiberadoPeloDono: Boolean(dto.ignorarDescanso && ehMarketing),
+        grupoDeControle: publico.controle,
       },
     });
 
@@ -1183,6 +1204,8 @@ export class CampanhaService {
       variaveisLista?: VariavelDaLista[];
       /** De onde sai a variável do título, quando o modelo tem uma. */
       variavelCabecalho?: VariavelDaLista | null;
+      /** Quanto do público vai para o grupo de controle (F5); nulo = sem grupo de controle. */
+      controlePercentual?: number | null;
     },
   ): Promise<PublicoMontado> {
     // Uma lista escolhida pelo caminho "da base" é uma lista como outra qualquer.
@@ -1202,6 +1225,9 @@ export class CampanhaService {
     // A variável do título de cada pessoa, resolvida agora como as do corpo.
     const titulo = (apelido: 'c' | 'contato') =>
       dto.variavelCabecalho ? valorDaVariavel(dto.variavelCabecalho, apelido, hoje) : sql`null::text`;
+    // Grupo de controle (F5): o sorteio é do contato NESTA campanha, fixo (refazer dá o mesmo) e em SQL, de uma vez.
+    const pct = dto.controlePercentual ?? null;
+    const sorteado = (contato: SQL) => sorteioDoControle(campanhaId, contato, pct ?? 0);
 
     if (listaId) {
       const [escolhida] = await this.ctx.db
@@ -1211,6 +1237,13 @@ export class CampanhaService {
         .limit(1);
       if (!escolhida) throw new NotFoundException('Lista de contatos não encontrada.');
 
+      const daLista = sql`from contato_lista_item i
+          join contato c on c.id = i.contato_id and c.conta_id = i.conta_id
+         where i.conta_id = ${contaId}
+           and i.lista_id = ${escolhida.id}
+           and c.opt_out = false
+           ${soComCashback('c')}`;
+      const controle = pct ? await this.gravarControle(contaId, campanhaId, sql`select c.id, c.telefone_e164 ${daLista} and c.sem_whatsapp_em is null and ${sorteado(sql`c.id`)}`) : 0;
       // Uma query só, dentro do banco: a lista pode ter dezenas de milhares de
       // contatos, e trazê-los para cá para devolver um por um seria o N+1 que
       // derruba a request. Quem pediu para sair já fica de fora aqui.
@@ -1220,18 +1253,15 @@ export class CampanhaService {
         with inseridos as (
         insert into campanha_destinatario (conta_id, campanha_id, telefone_e164, variaveis, variavel_cabecalho)
         select ${contaId}, ${campanhaId}, c.telefone_e164, ${variaveisEmSql(lista, 'c', hoje)}, ${titulo('c')}
-          from contato_lista_item i
-          join contato c on c.id = i.contato_id and c.conta_id = i.conta_id
-         where i.conta_id = ${contaId}
-           and i.lista_id = ${escolhida.id}
-           and c.opt_out = false
-           ${soComCashback('c')}
+          ${daLista}
+           ${pct ? sql`and not ${sorteado(sql`c.id`)}` : sql``}
         on conflict (campanha_id, telefone_e164) do nothing
         returning 1
         )
         select count(*)::int as total from inseridos
       `);
       const total = Number((r.rows[0] as { total: number } | undefined)?.total ?? 0);
+      if (pct) exigirTamanhoDoControle(total, controle);
       if (total === 0) {
         // Desfaz a campanha junto (a request é uma transação): uma campanha
         // vazia só confundiria a lista.
@@ -1241,7 +1271,7 @@ export class CampanhaService {
             : `A lista "${escolhida.nome}" não tem ninguém que possa receber: está vazia ou todos pediram para sair.`,
         );
       }
-      return { total, listaId: escolhida.id, origem: 'lista', rotulo: null, variaveis: lista, regras: null };
+      return { total, listaId: escolhida.id, origem: 'lista', rotulo: null, variaveis: lista, regras: null, controle };
     }
 
     if (daBase) {
@@ -1250,21 +1280,31 @@ export class CampanhaService {
       // que a campanha manda, como a da lista.
       const o = await origemDoPublico(this.ctx.db, contaId, daBase);
       const rotulo = rotuloDoPublico(daBase.origem, o.nome);
+      const daBaseSql = sql`from contato
+         where contato.conta_id = ${contaId}
+           and contato.opt_out = false
+           and ${o.filtro}
+           ${soComCashback('contato')}`;
+      const controle = pct
+        ? await this.gravarControle(
+            contaId,
+            campanhaId,
+            sql`select contato.id, contato.telefone_e164 ${daBaseSql} and contato.sem_whatsapp_em is null and ${sorteado(sql`contato.id`)}`,
+          )
+        : 0;
       const r = await this.ctx.db.execute(sql`
         with inseridos as (
         insert into campanha_destinatario (conta_id, campanha_id, telefone_e164, variaveis, variavel_cabecalho)
         select ${contaId}, ${campanhaId}, contato.telefone_e164, ${variaveisEmSql(lista, 'contato', hoje)}, ${titulo('contato')}
-          from contato
-         where contato.conta_id = ${contaId}
-           and contato.opt_out = false
-           and ${o.filtro}
-           ${soComCashback('contato')}
+          ${daBaseSql}
+           ${pct ? sql`and not ${sorteado(sql`contato.id`)}` : sql``}
         on conflict (campanha_id, telefone_e164) do nothing
         returning 1
         )
         select count(*)::int as total from inseridos
       `);
       const total = Number((r.rows[0] as { total: number } | undefined)?.total ?? 0);
+      if (pct) exigirTamanhoDoControle(total, controle);
       if (total === 0) {
         throw new BadRequestException(
           comCashback
@@ -1272,9 +1312,11 @@ export class CampanhaService {
             : `"${rotulo}" não tem ninguém que possa receber agora.`,
         );
       }
-      return { total, listaId: null, origem: daBase.origem, rotulo, variaveis: lista, regras: o.regras ?? null };
+      return { total, listaId: null, origem: daBase.origem, rotulo, variaveis: lista, regras: o.regras ?? null, controle };
     }
 
+    // Números digitados não são contatos: não há de quem comparar as compras.
+    if (pct) throw new BadRequestException('O grupo de controle vale para uma lista ou um público da base, não para números digitados.');
     const normalizados = this.conferirNumeros(dto.destinatarios ?? []);
 
     await this.ctx.db.insert(campanhaDestinatario).values(
@@ -1288,7 +1330,21 @@ export class CampanhaService {
       })),
     );
 
-    return { total: normalizados.length, listaId: null, origem: 'numeros', rotulo: null, variaveis: null, regras: null };
+    return { total: normalizados.length, listaId: null, origem: 'numeros', rotulo: null, variaveis: null, regras: null, controle: 0 };
+  }
+
+  /** Grava o grupo de controle (F5) a partir de um `select id, telefone`; devolve quantos entraram. */
+  private async gravarControle(contaId: string, campanhaId: string, quem: SQL): Promise<number> {
+    const r = await this.ctx.db.execute(sql`
+      with inseridos as (
+        insert into campanha_controle (conta_id, campanha_id, contato_id, telefone_e164)
+        select ${contaId}, ${campanhaId}, q.id, q.telefone_e164 from (${quem}) q
+        on conflict (campanha_id, contato_id) do nothing
+        returning 1
+      )
+      select count(*)::int as total from inseridos
+    `);
+    return Number((r.rows[0] as { total: number } | undefined)?.total ?? 0);
   }
 
   /**
@@ -1465,14 +1521,30 @@ export class CampanhaService {
         .where(and(eq(campanha.id, campanhaId), eq(campanha.contaId, contaId)));
     }
 
-    if (mexeNoConteudo && (dto.listaId || dto.daBase || dto.destinatarios?.length)) {
-      // Troca de público em rascunho: os antigos saem inteiros. Nada foi
-      // enviado, então não há histórico a preservar.
+    const trocaOPublico = Boolean(mexeNoConteudo && (dto.listaId || dto.daBase || dto.destinatarios?.length));
+    // Grupo de controle (F5): ausente mantém; ligar ou desligar só com o público de novo (o sorteio é da montagem).
+    const controleAntes = alvo.controlePercentual ?? null;
+    const controleDepois = dto.grupoDeControle === undefined ? controleAntes : dto.grupoDeControle ? CONTROLE_PERCENTUAL : null;
+    if (Boolean(controleDepois) !== Boolean(controleAntes) && !trocaOPublico) {
+      throw new BadRequestException(
+        alvo.status === 'rascunho'
+          ? 'Para ligar ou desligar o grupo de controle, escolha o público de novo: o sorteio é feito ao montar.'
+          : 'A campanha já foi disparada: o grupo de controle não muda mais.',
+      );
+    }
+
+    if (trocaOPublico) {
+      // Troca de público em rascunho: os antigos saem inteiros (e o grupo de
+      // controle, que é sorteado do público). Nada foi enviado, então não há
+      // histórico a preservar.
       await this.ctx.db
         .delete(campanhaDestinatario)
         .where(
           and(eq(campanhaDestinatario.campanhaId, campanhaId), eq(campanhaDestinatario.contaId, contaId)),
         );
+      await this.ctx.db
+        .delete(campanhaControle)
+        .where(and(eq(campanhaControle.campanhaId, campanhaId), eq(campanhaControle.contaId, contaId)));
 
       const publico = await this.montarPublico(contaId, campanhaId, {
         listaId: dto.listaId,
@@ -1480,10 +1552,12 @@ export class CampanhaService {
         destinatarios: dto.destinatarios,
         variaveisLista: dto.variaveisLista,
         variavelCabecalho,
+        controlePercentual: controleDepois,
       });
       await this.ctx.db
         .update(campanha)
         .set({
+          controlePercentual: publico.controle > 0 ? controleDepois : null,
           listaId: publico.listaId,
           publicoOrigem: publico.origem,
           publicoRotulo: publico.rotulo,
@@ -2819,6 +2893,9 @@ export class CampanhaService {
       vendas: await situacaoDasVendas(this.ctx.db, contaId),
       curva: montarCurva(janela, await curvaDaConversao(this.ctx.db, contaId, c.id, janela), resumo.investido.centavos),
       rastreio: { ...rastreio, ...(totais.entregues ? await pelaCampanha(this.ctx.db, contaId, c.id, janela, rastreio) : PELA_CAMPANHA_ZERADA) },
+      controle: c.controlePercentual
+        ? compararComControle(c.controlePercentual, totais, await vendasDoControle(this.ctx.db, contaId, c.id, janela))
+        : null,
     };
   }
 
@@ -3054,6 +3131,17 @@ export class CampanhaService {
       .groupBy(campanhaDestinatario.campanhaId);
     const respondidas = new Map(respostas.map((r) => [r.campanhaId, Number(r.quantas)]));
 
+    // O grupo de controle (F5), só das campanhas que têm: uma consulta para a lista inteira.
+    const comControle = campanhas.filter((c) => c.controlePercentual).map((c) => c.id);
+    const controles = comControle.length
+      ? await this.ctx.db
+          .select({ campanhaId: campanhaControle.campanhaId, quantos: count() })
+          .from(campanhaControle)
+          .where(inArray(campanhaControle.campanhaId, comControle))
+          .groupBy(campanhaControle.campanhaId)
+      : [];
+    const noControle = new Map(controles.map((r) => [r.campanhaId, Number(r.quantos)]));
+
     const idsListas = [...new Set(campanhas.map((c) => c.listaId).filter((v): v is string => Boolean(v)))];
     const listas = idsListas.length
       ? await this.ctx.db
@@ -3104,6 +3192,7 @@ export class CampanhaService {
         respondidas.get(c.id) ?? 0,
         pagamentoUrl,
         fraseDoOrcamento,
+        c.controlePercentual ? { percentual: c.controlePercentual, pessoas: noControle.get(c.id) ?? 0 } : null,
       );
     });
   }
@@ -3117,6 +3206,7 @@ export class CampanhaService {
     respondidas = 0,
     pagamentoUrl: string | null = null,
     fraseDoOrcamento: string | null = null,
+    grupoDeControle: ResumoCampanha['grupoDeControle'] = null,
   ): ResumoCampanha {
     const peloOrcamento = c.status === 'pausada' && c.pausaMotivo === 'orcamento';
     return {
@@ -3157,6 +3247,7 @@ export class CampanhaService {
       maxPorMes: c.maxPorMes,
       espera,
       respondidas,
+      grupoDeControle,
       descansoDias: c.descansoDias ?? null,
       integracaoProduto: c.integracaoProduto ?? null,
     };

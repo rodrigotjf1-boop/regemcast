@@ -633,6 +633,8 @@ export const campanha = pgTable('campanha', {
    */
   rastreioCupom: text('rastreio_cupom'),
   rastreioOrigem: text('rastreio_origem'),
+  /** Quanto do público ficou no grupo de controle (não recebe); nulo = sem grupo de controle (migration 055). */
+  controlePercentual: smallint('controle_percentual'),
   /** De onde saiu o público (migration 033; `regras` na 053): lista | numeros | base | importacao | perfil | publico | regiao | regras. */
   publicoOrigem: text('publico_origem'),
   /** O nome do público no cartão ("Toda a base", "Pedem à noite"…); nulo para lista e números. */
@@ -720,6 +722,22 @@ export const campanhaDestinatario = pgTable('campanha_destinatario', {
   wamidUq: uniqueIndex('idx_campanha_destinatario_wamid')
     .on(t.waMessageId)
     .where(sql`wa_message_id is not null`),
+}));
+
+/**
+ * O grupo de controle da campanha (migration 055, plano de conversão F5): quem
+ * foi sorteado para NÃO receber, para comparar as vendas com quem recebeu.
+ * Tabela própria — nunca entra na fila de envio nem nas contagens dela.
+ */
+export const campanhaControle = pgTable('campanha_controle', {
+  contaId: uuid('conta_id').notNull(),
+  campanhaId: uuid('campanha_id').notNull(),
+  contatoId: uuid('contato_id').notNull(),
+  telefoneE164: text('telefone_e164').notNull(),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.campanhaId, t.contatoId] }),
+  contaIdx: index('idx_campanha_controle_conta').on(t.contaId, t.campanhaId),
 }));
 
 /**

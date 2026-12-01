@@ -39,4 +39,11 @@ describe.each([
     await expect(passar({ cupomCodigo: 'x'.repeat(20) })).resolves.toBeDefined();
     await expect(passar({ cupomCodigo: 'x'.repeat(21) })).rejects.toMatchObject({ status: 400 });
   });
+
+  it('grupo de controle (F5): sim ou não; ausente fica ausente (mantém/desligado); texto é recusado', async () => {
+    await expect(passar({ grupoDeControle: true })).resolves.toMatchObject({ grupoDeControle: true });
+    await expect(passar({ grupoDeControle: false })).resolves.toMatchObject({ grupoDeControle: false });
+    expect(((await passar({})) as { grupoDeControle?: boolean }).grupoDeControle).toBeUndefined();
+    await expect(passar({ grupoDeControle: 'sim' })).rejects.toMatchObject({ status: 400 });
+  });
 });
