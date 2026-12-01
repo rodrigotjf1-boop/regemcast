@@ -178,10 +178,16 @@ const LINK_DA_DICA: Record<NonNullable<DicaAntesDeDisparar['tela']>, { href: str
 function ItemDaDica({ dica }: { dica: DicaAntesDeDisparar }) {
   const estilo = ESTILO_DA_DICA[dica.tom];
   const link = dica.tela ? LINK_DA_DICA[dica.tela] : null;
-  const Icone = dica.tom === 'ok' ? IconeCheck : IconeAlerta;
   return (
     <li className={`flex gap-2.5 rounded-lg border p-3 ${estilo.caixa}`}>
-      <Icone className={`mt-0.5 h-4 w-4 shrink-0 ${estilo.icone}`} />
+      {dica.tom === 'ok' ? (
+        <IconeCheck className={`mt-0.5 h-4 w-4 shrink-0 ${estilo.icone}`} />
+      ) : dica.tom === 'atencao' ? (
+        <IconeAlerta className={`mt-0.5 h-4 w-4 shrink-0 ${estilo.icone}`} />
+      ) : (
+        // Informação não é alerta: um ponto neutro, como os itens da saúde da conta.
+        <span aria-hidden="true" className="mx-[5px] mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-tinta-suave" />
+      )}
       <div className="min-w-0 space-y-1 text-sm leading-relaxed text-tinta">
         <p className="[overflow-wrap:anywhere]">
           <span className="sr-only">{estilo.rotulo}: </span>
