@@ -22,7 +22,10 @@ WORKDIR /app
 # argon2 é módulo nativo: sem toolchain o node-gyp falha no musl. Estes pacotes
 # ficam só aqui e não vão para a imagem final.
 RUN apk add --no-cache python3 make g++
-COPY backend/package.json backend/package-lock.json ./
+# O .npmrc vai junto com o package.json, antes do npm ci: a imagem instala com a mesma política de peças do CI (script
+# de instalação só o revisado no "allowScripts" do package.json — o do argon2, preso à versão; nada de git nem de
+# endereço solto) — AG0, A45.
+COPY backend/package.json backend/package-lock.json backend/.npmrc ./
 RUN npm ci
 
 # ---------------------------------------------------------------- build
@@ -36,7 +39,7 @@ RUN npm run build
 FROM node:24.24.0-alpine AS prod-deps
 WORKDIR /app
 RUN apk add --no-cache python3 make g++
-COPY backend/package.json backend/package-lock.json ./
+COPY backend/package.json backend/package-lock.json backend/.npmrc ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 # ---------------------------------------------------------------- runtime
