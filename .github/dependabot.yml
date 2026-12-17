@@ -1,0 +1,81 @@
+# Trocas de versão em grupo, uma vez por semana, e só de versão publicada há pelo menos 3 dias (AG0, A28). Cada grupo
+# vira um PR só, que passa pelo CI inteiro.
+# No grupo entram só a versão menor e a correção; a versão principal não vem (NestJS, Next, React, TypeScript, ESLint,
+# @types/node e as outras): cada troca dessas tem plano próprio, com o CI provando.
+# Pacote ainda no 0.x (argon2, class-transformer, class-validator, drizzle-orm, reflect-metadata): só a correção entra
+# no grupo; a versão menor dele vem sozinha, num PR próprio. Do drizzle-orm nem a menor vem (troca com plano).
+# O @modelcontextprotocol/server e o zod estão em versão exata no package.json do backend: ficam de fora, e trocar um
+# deles é decisão à parte. Ficam de fora também as imagens Docker (o Node exato anda junto no Dockerfile e no CI) e o
+# app Flutter (o pubspec.lock anda com a versão do Flutter do CI).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      backend:
+        patterns: ['*']
+        exclude-patterns:
+          - '@modelcontextprotocol/server'
+          - 'zod'
+          - 'argon2'
+          - 'class-transformer'
+          - 'class-validator'
+          - 'drizzle-orm'
+          - 'reflect-metadata'
+        update-types: ['minor', 'patch']
+      backend-0x:
+        patterns:
+          - 'argon2'
+          - 'class-transformer'
+          - 'class-validator'
+          - 'drizzle-orm'
+          - 'reflect-metadata'
+        update-types: ['patch']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'drizzle-orm'
+        update-types: ['version-update:semver-minor']
+      - dependency-name: '@modelcontextprotocol/server'
+      - dependency-name: 'zod'
+    open-pull-requests-limit: 4
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      frontend:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    open-pull-requests-limit: 2
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      acoes:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1
