@@ -270,7 +270,7 @@ gh api repos/rodrigotjf1-boop/regemcast/hooks --jq '.[] | "\(.active)  \(.config
 gh api repos/rodrigotjf1-boop/regemcast/hooks/<id>/deliveries?per_page=5 --jq '.[] | "\(.delivered_at) \(.status) \(.status_code)"'
 ```
 
-A correção é trocar só o host para `https://painel.dmstecnologias.com`,
+A correção é trocar só o host pelo domínio do painel,
 mantendo o token de cada serviço.
 
 ---
