@@ -315,7 +315,7 @@ Detalhe e o porquê em `docs/marca.md`; fonte da verdade em `kit/LEIA-ME.md`.
    o **próximo**, sem pular nem repetir. SQL idempotente sempre.
 
    **Os dois serviços estão em auto-deploy** (`regemcast-api` e
-   `regemcast-web`, painel em `https://painel.dmstecnologias.com`). Ou seja:
+   `regemcast-web`, no painel de hospedagem). Ou seja:
    o merge implanta sozinho, e **não existe clique manual para segurar o código
    enquanto a migration não foi aplicada**. A ordem acima é a única proteção —
    decisão do dono, em 15/set/2026, consciente da troca.
@@ -330,7 +330,11 @@ Detalhe e o porquê em `docs/marca.md`; fonte da verdade em `kit/LEIA-ME.md`.
    on conflict (arquivo) do nothing;
    ```
 3. **Branch → PR → CI verde → merge.** Nada de commit direto na `main`. O CI
-   roda `npm ci`, `typecheck`, `build` e `test` nos dois lados.
+   roda `npm ci`, `typecheck`, `build` e `test` nos dois lados e, a cada envio,
+   o job `segredos e os workflows` (o gitleaks nos commits novos e o zizmor nos
+   workflows); as ações ficam presas pelo commit. O Dependabot
+   (`.github/dependabot.yml`) abre às segundas um PR por grupo com as versões
+   menores publicadas há 3 dias ou mais; a versão principal não vem.
 4. **Antes de qualquer push**, rode `npm run typecheck` e `npm run build` em
    `backend/` e `frontend/`.
 5. **Nunca comitar segredo.** `.env` está no `.gitignore`; confira com

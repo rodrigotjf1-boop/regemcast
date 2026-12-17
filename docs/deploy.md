@@ -237,20 +237,20 @@ um 500 obscuro no primeiro request.
 
 ## Versão do Node
 
-As duas imagens fixam a versão **exata** do Node (`node:22.23.4-alpine` nos três
+As duas imagens fixam a versão **exata** do Node (`node:24.24.0-alpine` nos três
 estágios de `backend/Dockerfile` e de `frontend/Dockerfile`), e o CI usa a mesma
-(`NODE_VERSAO` em `.github/workflows/ci.yml`). Tag flutuante (`node:22-alpine`)
+(`NODE_VERSAO` em `.github/workflows/ci.yml`). Tag flutuante (`node:24-alpine`)
 deixa o construtor do EasyPanel reaproveitar a camada antiga que está em cache —
-um boletim de segurança do Node não chegaria à produção. A 22.23.4 é a
-corrigida pelo boletim de 21/10/2026 (Brotli, CVE-2026-111497, e as chaves da
-eMudhra).
+um boletim de segurança do Node não chegaria à produção. A 24.24.0 é a
+versão de segurança do Node de 07/12/2026 na linha 24 (antes, a 22.23.4, de
+21/10/2026).
 
 **Para atualizar:** mudar a tag nos seis `FROM` e o `NODE_VERSAO` no mesmo PR.
 O job "imagens docker" roda `node -v` dentro das duas imagens e fica vermelho
-se a imagem e o CI divergirem. Ficar na mesma linha (22) até decidir mudar de
-linha, com build e suíte completa. A versão do Node **não** aparece em rota
+se a imagem e o CI divergirem. Desde 17/12/2026 na linha 24 (o suporte da 22
+acaba em 30/04/2027); mudar de linha pede build e suíte completa. A versão do Node **não** aparece em rota
 pública; depois do deploy, ela se confere no log de build do EasyPanel (a linha
-do `FROM node:22.23.4-alpine`).
+do `FROM node:24.24.0-alpine`).
 
 ## Migrations
 
@@ -270,7 +270,7 @@ gh api repos/rodrigotjf1-boop/regemcast/hooks --jq '.[] | "\(.active)  \(.config
 gh api repos/rodrigotjf1-boop/regemcast/hooks/<id>/deliveries?per_page=5 --jq '.[] | "\(.delivered_at) \(.status) \(.status_code)"'
 ```
 
-A correção é trocar só o host para `https://painel.dmstecnologias.com`,
+A correção é trocar só o host pelo domínio do painel,
 mantendo o token de cada serviço.
 
 ---
