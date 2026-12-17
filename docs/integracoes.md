@@ -316,6 +316,30 @@ em `campanha/controle.regras.ts`; a conta em `conversao.consulta.ts`
   teste das duas proporções a 95% (|z| ≥ 1,96 → "não é acaso"). Grupo com menos
   de 100 pessoas: a tela avisa.
 
+### Resultados do período (plano de conversão, F6 — sem migration)
+
+Campanhas → **Resultados do período** (`/campanhas/resultados`). Rota
+`GET /campanhas/resultados?de=AAAA-MM-DD&ate=AAAA-MM-DD&janela=N`; regras em
+`campanha/resultados.regras.ts`.
+
+- **Quais campanhas:** as DISPARADAS no período — pela data do disparo
+  (`iniciada_em`) no fuso da conta, os dois dias inclusive (o disparo às 23h30
+  de São Paulo é daquele dia). Sem as datas, os últimos 30 dias até hoje (o
+  "hoje" do fuso da conta, que o servidor devolve). Até 366 dias; até 500
+  campanhas (passou: as 500 mais recentes, e a tela diz). Rascunho nunca.
+- **A conta de cada uma:** a MESMA de "Vendas depois da campanha" (F1) na janela
+  escolhida (1º dia, até 3, 5, 10) — o teste confere que cada linha é igual à
+  da lista (V74). Duas consultas para todas (`totaisDaConversao`,
+  `custosDasCampanhas`), nunca uma por campanha.
+- **Os totais:** a soma de entregues, compradores (quem comprou depois de duas
+  campanhas conta em cada uma), pedidos e faturamento (cada pedido vai para uma
+  campanha só, pelo último toque). O investido e o ROAS/ROI só com as campanhas
+  de custo conhecido em reais; as outras são contadas e a tela diz.
+- **Planilha:** "Baixar planilha" monta o CSV na tela (`lib/planilha.ts`, o
+  escritor único do site): `;` e vírgula decimal (o Excel em português abre em
+  colunas), BOM UTF-8, aspas em tudo, e texto que começa com `=`, `+`, `-`, `@`,
+  tab ou retorno ganha apóstrofo — o nome da campanha nunca vira fórmula.
+
 ### Hábitos de compra (Fase 4B, migration 032)
 
 Regras em `contato/habitos.ts`. A migration 032 preencheu quem já tinha compras

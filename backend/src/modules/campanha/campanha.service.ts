@@ -132,6 +132,13 @@ import {
   type ResumoDaConversao,
 } from './conversao.regras';
 import { decidir, momentoNoFuso, type RegraDeEnvio } from './janela';
+import {
+  CAMPANHAS_MAXIMAS,
+  lerPeriodo,
+  totaisDoPeriodo,
+  type CampanhaDoPeriodo,
+  type TotaisDoPeriodo,
+} from './resultados.regras';
 import { rotuloDoPublico, type OrigemDaCampanha } from './rotulo-do-publico';
 import {
   ehDeCashback,
@@ -722,6 +729,18 @@ export interface ConversaoDasCampanhas {
   janelaDias: number;
   vendas: SituacaoDasVendas;
   campanhas: Record<string, ResumoDaConversao>;
+}
+
+/** Os resultados do período (F6): as campanhas disparadas nele, com as vendas de cada uma, e os totais. */
+export interface ResultadosDoPeriodo {
+  de: string;
+  ate: string;
+  janelaDias: number;
+  vendas: SituacaoDasVendas;
+  totais: TotaisDoPeriodo;
+  campanhas: CampanhaDoPeriodo[];
+  /** Passou de 500 campanhas: a lista e os totais são das 500 mais recentes. */
+  limitado: boolean;
 }
 
 @Injectable()
@@ -2968,6 +2987,57 @@ export class CampanhaService {
     const campanhas: Record<string, ResumoDaConversao> = {};
     for (const id of ids) campanhas[id] = resumoDaConversao(janela, totais.get(id) ?? TOTAIS_ZERADOS, custos.get(id) ?? null);
     return { janelaDias: janela, vendas: await situacaoDasVendas(this.ctx.db, contaId), campanhas };
+  }
+
+  /**
+   * Os resultados do período (plano de conversão, F6): as campanhas DISPARADAS
+   * entre `de` e `ate` (a data do disparo no fuso da conta, os dois dias
+   * inclusive), cada uma com a conta de "Vendas depois da campanha" na janela
+   * pedida, e os totais. Duas consultas para todas (`totaisDaConversao` e
+   * `custosDasCampanhas`), nunca uma por campanha. Até 500 campanhas.
+   */
+  async resultadosDoPeriodo(contaId: string, de: unknown, ate: unknown, janelaPedida: unknown): Promise<ResultadosDoPeriodo> {
+    const janela = lerJanela(janelaPedida);
+    const db = this.ctx.db;
+    const r = await db.execute(sql`
+      select coalesce(timezone, 'America/Sao_Paulo') as fuso,
+             to_char((now() at time zone coalesce(timezone, 'America/Sao_Paulo'))::date, 'YYYY-MM-DD') as hoje
+        from conta where id = ${contaId}
+    `);
+    const { fuso, hoje } = (r.rows[0] ?? { fuso: 'America/Sao_Paulo', hoje: new Date().toISOString().slice(0, 10) }) as { fuso: string; hoje: string };
+    const periodo = lerPeriodo(de, ate, hoje);
+    const linhas = await db
+      .select({ id: campanha.id, nome: campanha.nome, status: campanha.status, modeloCategoria: campanha.modeloCategoria, iniciadaEm: campanha.iniciadaEm })
+      .from(campanha)
+      .where(
+        and(
+          eq(campanha.contaId, contaId),
+          ne(campanha.status, 'rascunho'),
+          sql`(${campanha.iniciadaEm} at time zone ${fuso})::date between ${periodo.de}::date and ${periodo.ate}::date`,
+        ),
+      )
+      .orderBy(desc(campanha.iniciadaEm), desc(campanha.id))
+      .limit(CAMPANHAS_MAXIMAS + 1);
+    const limitado = linhas.length > CAMPANHAS_MAXIMAS;
+    const escolhidas = linhas.slice(0, CAMPANHAS_MAXIMAS);
+    const ids = escolhidas.map((l) => l.id);
+    const totais = await totaisDaConversao(db, contaId, ids, janela);
+    const custos = await custosDasCampanhas(db, contaId, escolhidas);
+    const campanhas: CampanhaDoPeriodo[] = escolhidas.map((l) => ({
+      id: l.id,
+      nome: l.nome,
+      status: l.status,
+      iniciadaEm: l.iniciadaEm,
+      ...resumoDaConversao(janela, totais.get(l.id) ?? TOTAIS_ZERADOS, custos.get(l.id) ?? null),
+    }));
+    return {
+      ...periodo,
+      janelaDias: janela,
+      vendas: await situacaoDasVendas(db, contaId),
+      totais: totaisDoPeriodo(campanhas),
+      campanhas,
+      limitado,
+    };
   }
 
   async detalhe(contaId: string, campanhaId: string): Promise<ResumoCampanha> {

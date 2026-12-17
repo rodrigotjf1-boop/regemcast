@@ -48,6 +48,21 @@ export class CampanhaController {
   }
 
   /**
+   * Os resultados do período (F6): as campanhas disparadas de `de` a `ate`
+   * (AAAA-MM-DD; sem as duas, os últimos 30 dias), com as vendas de cada uma na
+   * janela e os totais. Antes de `:id`.
+   */
+  @Get('resultados')
+  resultadosDoPeriodo(
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Query('de') de?: string,
+    @Query('ate') ate?: string,
+    @Query('janela') janela?: string,
+  ) {
+    return this.servico.resultadosDoPeriodo(usuario.contaId, de, ate, janela);
+  }
+
+  /**
    * As origens de link (o "Identificador de Origem" do Cardápio Web) que já
    * apareceram nos pedidos dos últimos 90 dias, para escolher a da campanha (F4).
    * Antes de `:id`.
