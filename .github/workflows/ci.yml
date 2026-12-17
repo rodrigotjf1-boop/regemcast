@@ -27,11 +27,11 @@ concurrency:
 
 # A versão EXATA do Node, num lugar só: o CI testa com ela e confere que as duas
 # imagens (backend/Dockerfile e frontend/Dockerfile, que fixam a mesma tag)
-# respondem a mesma em `node -v`. "22" solto pegava a versão que estivesse
-# guardada no executor — e o boletim de 21/10/2026 (Brotli, CVE-2026-111497)
-# só está corrigido a partir da 22.23.4.
+# respondem a mesma em `node -v`. "24" solto pegava a versão que estivesse
+# guardada no executor. A 24.24.0 é a versão de segurança do Node de 07/12/2026
+# na linha 24 (antes, a 22.23.4, de 21/10/2026). O suporte da 22 acaba em 30/04/2027.
 env:
-  NODE_VERSAO: '22.23.4'
+  NODE_VERSAO: '24.24.0'
 
 jobs:
   backend:
