@@ -67,5 +67,11 @@
       "^.+\\.(t|j)s$": "ts-jest"
     },
     "testEnvironment": "node"
+  },
+  "allowScripts": {
+    "@nestjs/core": false,
+    "argon2@0.41.1": true,
+    "fsevents": false,
+    "msgpackr-extract": false
   }
 }
