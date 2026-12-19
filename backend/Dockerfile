@@ -17,7 +17,7 @@
 # imagem e falha se as duas divergirem.
 
 # ---------------------------------------------------------------- deps
-FROM node:24.24.0-alpine AS deps
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS deps
 WORKDIR /app
 # argon2 é módulo nativo: sem toolchain o node-gyp falha no musl. Estes pacotes
 # ficam só aqui e não vão para a imagem final.
@@ -36,14 +36,14 @@ COPY backend/src ./src
 RUN npm run build
 
 # ---------------------------------------------------------------- deps de produção
-FROM node:24.24.0-alpine AS prod-deps
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS prod-deps
 WORKDIR /app
 RUN apk add --no-cache python3 make g++
 COPY backend/package.json backend/package-lock.json backend/.npmrc ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 # ---------------------------------------------------------------- runtime
-FROM node:24.24.0-alpine AS runtime
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runtime
 # A versão no ar (o commit): o EasyPanel passa GIT_SHA como argumento de build
 # (não é segredo); APP_VERSAO explícito vence. É a versão da batida e dos erros
 # que vão ao hub da DMS (modules/hub) e a de /saude/pronto/detalhe. Vazia, vale

@@ -16,7 +16,7 @@
 # imagem e falha se as duas divergirem.
 
 # ---------------------------------------------------------------- deps
-FROM node:24.24.0-alpine AS deps
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS deps
 WORKDIR /app
 # O .npmrc vai junto com o package.json, antes do npm ci: a imagem instala com a mesma política de peças do CI (script
 # de instalação só o revisado no "allowScripts" do package.json; nada de git nem de endereço solto) — AG0, A45.
@@ -24,7 +24,7 @@ COPY frontend/package.json frontend/package-lock.json frontend/.npmrc ./
 RUN npm ci
 
 # ---------------------------------------------------------------- build
-FROM node:24.24.0-alpine AS build
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
@@ -34,7 +34,7 @@ COPY frontend/ ./
 RUN mkdir -p public && npm run build
 
 # ---------------------------------------------------------------- runtime
-FROM node:24.24.0-alpine AS runtime
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runtime
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3001
