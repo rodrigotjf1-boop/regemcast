@@ -5,8 +5,9 @@
 # Pacote ainda no 0.x (argon2, class-transformer, class-validator, drizzle-orm, reflect-metadata): só a correção entra
 # no grupo; a versão menor dele vem sozinha, num PR próprio. Do drizzle-orm nem a menor vem (troca com plano).
 # O @modelcontextprotocol/server e o zod estão em versão exata no package.json do backend: ficam de fora, e trocar um
-# deles é decisão à parte. Ficam de fora também as imagens Docker (o Node exato anda junto no Dockerfile e no CI) e o
-# app Flutter (o pubspec.lock anda com a versão do Flutter do CI).
+# deles é decisão à parte. As imagens Docker ficam presas pela versão exata e pelo digest (AG0, A29): daqui só vem o
+# digest novo da MESMA tag, depois de 3 dias. A versão do Node anda junto no Dockerfile e no CI e muda por decisão.
+# Fica de fora o app Flutter (o pubspec.lock anda com a versão do Flutter do CI).
 version: 2
 updates:
   - package-ecosystem: npm
@@ -78,4 +79,22 @@ updates:
       acoes:
         patterns: ['*']
         update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1
+
+  # Só o digest novo da MESMA tag, depois de 3 dias: a versão das imagens muda por decisão (comentário do topo).
+  - package-ecosystem: docker
+    directories: ['/backend', '/frontend']
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      imagens:
+        patterns: ['*']
+    ignore:
+      - dependency-name: 'node'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
     open-pull-requests-limit: 1
