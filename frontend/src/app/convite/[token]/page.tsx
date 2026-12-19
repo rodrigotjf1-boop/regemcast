@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 import { IconeCheck, IconeEscudo, IconeVoltar } from '@/components/app/icones';
@@ -28,9 +28,10 @@ import type { CnpjDoConvite, ConvitePendente } from '@/lib/tipos';
  * 2. **Código** — um código de 6 dígitos vai para o e-mail do convite. É o que
  *    prova que o e-mail do login é de quem está criando a conta.
  */
-export default function Convite({ params }: { params: { token: string } }) {
+export default function Convite() {
   const router = useRouter();
-  const token = params.token;
+  // No Next 15 o `params` da página chega como promessa; num componente do cliente, o `useParams` lê direto.
+  const token = useParams<{ token: string }>().token;
 
   const [convite, setConvite] = useState<ConvitePendente | null>(null);
   const [carregando, setCarregando] = useState(true);
