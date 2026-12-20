@@ -21,6 +21,7 @@ import {
   BadRequestException,
   Controller,
   Get,
+  Header,
   HttpCode,
   Logger,
   Post,
@@ -58,6 +59,7 @@ export class WebhookController {
   @Get()
   @Publico()
   @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   verificar(
     @Query('hub.mode') modo: string,
     @Query('hub.verify_token') token: string,
