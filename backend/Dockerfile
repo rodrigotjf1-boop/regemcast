@@ -65,6 +65,8 @@ COPY --chown=node:node database/migrations ./database/migrations
 # CA raiz do Supabase — sem ela a conexão TLS falha com SELF_SIGNED_CERT_IN_CHAIN.
 COPY --chown=node:node backend/certs ./certs
 
+# O npm que vem na base só serve para montar: na imagem que vai para o ar ele é peça a mais, sem uso.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 USER node
 EXPOSE 3000
 
