@@ -32,6 +32,12 @@ function paginaDoRegem(url: string): string | null {
   }
 }
 
+const AVISOS_AO_MISTER: Record<NonNullable<SituacaoRegem['avisosAoMister']>, string> = {
+  ligados: 'ligados',
+  sem_permissao: 'desligados (a empresa não deu a permissão)',
+  parados: 'parados: conecte de novo',
+};
+
 /** "15/11/2026". */
 function dia(iso: string | null): string {
   if (!iso) return '';
@@ -214,6 +220,7 @@ export function IntegracaoRegem() {
                 Configurações › Aplicativos conectados.
               </p>
             )}
+            {s.avisosAoMister && <p className="text-xs leading-relaxed text-tinta-suave">Avisos ao Mister: {AVISOS_AO_MISTER[s.avisosAoMister]}.</p>}
             {ehDono && s.cliqueDisponivel && (
               <div className="flex flex-col gap-2 rounded-lg bg-superficie-2 p-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="max-w-prose text-xs leading-relaxed text-tinta-suave">

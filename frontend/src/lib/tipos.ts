@@ -1594,6 +1594,8 @@ export interface SituacaoRegem {
   ligadaPor?: string | null;
   /** O "Conectar pelo Regem" está ligado no servidor. */
   cliqueDisponivel?: boolean;
+  /** O aviso de campanha esperando aprovação ao Mister, do Regem. Só vem com ele ligado no servidor e a conexão pelo clique. */
+  avisosAoMister?: 'ligados' | 'sem_permissao' | 'parados';
   /** O Regem já entrega os clientes e as vendas da 99 para esta conta. */
   escopo99: boolean;
   /** O dono autorizou usar os clientes da 99, sob a responsabilidade da empresa. */
