@@ -15,12 +15,14 @@
  * problem+json (RFC 9457): a frase de lá (`detail`) vai para a tela.
  *
  * A única escrita é a da própria autorização (o pedido, a troca do código e
- * revogar a própria ligação): nenhum dado da loja muda no Regem.
+ * revogar a própria ligação): nenhum dado da loja muda no Regem. Os avisos ao
+ * Mister saem por `avisos-ao-mister.service.ts`, pela porta daqui.
  */
 import { Injectable, Logger } from '@nestjs/common';
 
 import { env } from '../../config/env';
 import { ClienteDmsId } from '../../dms/integracao-dms';
+import { PERMISSAO_DO_MISTER } from './avisos-ao-mister.regras';
 import { LEITURAS_DO_REGEM, ehLigacao, lerConfigDoClique, type ConfigDoClique } from './regem-clique.regras';
 import {
   LIMITE_POR_PAGINA,
@@ -98,6 +100,17 @@ export class RegemCliente {
   private esquecerToken(): void {
     const { config, dmsId } = this.clique;
     if (config.ligado) dmsId?.esquecer(config.recurso, LEITURAS_DO_REGEM);
+  }
+
+  /**
+   * A porta dos avisos ao Mister: o endereço do Regem e o token do DMS ID só com a permissão deles, à parte do
+   * da leitura. `null` com o clique desligado. O erro do DMS ID sai como veio: quem manda precisa saber qual foi.
+   */
+  get portaDoMister(): { recurso: string; token: () => Promise<string>; esquecer: () => void } | null {
+    const { config, dmsId } = this.clique;
+    if (!config.ligado || !dmsId) return null;
+    const { recurso } = config;
+    return { recurso, token: () => dmsId.token(recurso, [PERMISSAO_DO_MISTER]), esquecer: () => dmsId.esquecer(recurso, [PERMISSAO_DO_MISTER]) };
   }
 
   private async cabecalhos(credencial: string): Promise<Record<string, string>> {

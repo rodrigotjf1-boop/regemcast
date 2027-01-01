@@ -131,6 +131,7 @@ export function cnpjDaConta(bruto: string | null | undefined): string | null {
 /**
  * O corpo do pedido empurrado (`POST /integracao/autorizacao/pedido`). A conta vai com o nome e o CNPJ
  * dela: com a mesma raiz de CNPJ da empresa no Regem, o presidente não precisa confirmar "outra empresa".
+ * As `opcionais` vão no mesmo `scope`; o Regem sabe quais o presidente pode deixar desligadas.
  */
 export function corpoDoPedido(d: {
   volta: string;
@@ -140,12 +141,13 @@ export function corpoDoPedido(d: {
   contaNome: string;
   contaCnpj: string | null;
   contaEmail: string;
+  opcionais?: readonly string[];
 }): Record<string, string> {
   const nome = d.contaNome.trim().slice(0, 120) || 'Conta do Regemcast';
   return {
     response_type: 'code',
     redirect_uri: d.volta,
-    scope: permissoesDoPedido(d.incluir99).join(' '),
+    scope: [...permissoesDoPedido(d.incluir99), ...(d.opcionais ?? [])].join(' '),
     state: d.estado,
     code_challenge: d.desafio,
     code_challenge_method: 'S256',

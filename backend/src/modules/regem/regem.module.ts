@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { DrizzleModule } from '../../db/drizzle.module';
 import { AuditoriaModule } from '../auditoria/auditoria.module';
 import { DistribuicaoModule } from '../distribuicao/distribuicao.module';
+import { AvisosAoMisterService } from './avisos-ao-mister.service';
 import { RegemCliente } from './regem.cliente';
 import { RegemController } from './regem.controller';
 import { RegemDistribuicaoController } from './regem-distribuicao.controller';
@@ -13,6 +14,6 @@ import { RegemService } from './regem.service';
 @Module({
   imports: [DrizzleModule, AuditoriaModule, DistribuicaoModule],
   controllers: [RegemController, RegemDistribuicaoController],
-  providers: [RegemCliente, RegemService, RegemJob],
+  providers: [RegemCliente, RegemService, RegemJob, AvisosAoMisterService],
 })
 export class RegemModule {}

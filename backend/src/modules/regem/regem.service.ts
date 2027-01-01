@@ -35,7 +35,7 @@ import { emPartes } from '../../common/em-partes';
 import { MARCA_REGEM_DESLIGADO } from '../../common/gratuidade-regem';
 import { env } from '../../config/env';
 import { ContextoDb, type Db } from '../../db/contexto';
-import { contatoLista, importacao, integracaoCardapioweb, integracaoRegem, integracaoRegemPedido } from '../../db/schema';
+import { contatoLista, importacao, integracaoCardapioweb, integracaoRegem, integracaoRegemMister, integracaoRegemPedido } from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { retomarPausadasPorTeto } from '../campanha/campanha.service';
 import { anonimizarContatos } from '../contato/anonimizar';
@@ -47,6 +47,7 @@ import {
   recalcularTotais,
 } from '../contato/compras';
 import { cifrarToken, decifrarToken } from '../meta/cripto';
+import { PERMISSAO_DO_MISTER, avisosAoMisterLigados, lerEstadoDoMister, situacaoDosAvisosAoMister, type SituacaoDosAvisosAoMister } from './avisos-ao-mister.regras';
 import {
   VALIDADE_DO_PEDIDO_MS,
   cnpjDaConta,
@@ -121,6 +122,8 @@ export interface SituacaoRegem {
   ligadaPor: string | null;
   /** O "Conectar pelo Regem" está ligado neste servidor (a distribuição configura). */
   cliqueDisponivel: boolean;
+  /** O aviso de campanha esperando aprovação ao Mister, do Regem. Só vem com ele ligado no servidor e a conexão pelo clique. */
+  avisosAoMister?: SituacaoDosAvisosAoMister;
   /** O token no Regem libera os clientes e as vendas da 99. */
   escopo99: boolean;
   /** O dono autorizou usar os clientes da 99, sob a responsabilidade dele. */
@@ -211,6 +214,7 @@ export class RegemService {
         origem: l?.credencialCifrada ? (l.origem === 'clique' ? 'clique' : 'chave') : null,
         ligadaPor: l?.credencialCifrada && l.origem === 'clique' ? (l.ligadaPor ?? null) : null,
         cliqueDisponivel: this.cliqueDisponivel,
+        ...(await this.avisosAoMister(db, l)),
         escopo99: Boolean(l?.escopos?.includes(ESCOPO_99)),
         incluir99: Boolean(l?.incluir99),
         autorizacao99Em: l?.autorizacao99Em ?? null,
@@ -244,6 +248,13 @@ export class RegemService {
         },
       };
     });
+  }
+
+  /** A linha dos avisos ao Mister na tela. Com eles desligados no servidor, ou sem o clique, não há o que dizer. */
+  private async avisosAoMister(db: Db, l: Linha | undefined): Promise<Pick<SituacaoRegem, 'avisosAoMister'>> {
+    if (!avisosAoMisterLigados() || !this.cliqueDisponivel || !l?.credencialCifrada || l.origem !== 'clique') return {};
+    const [m] = await db.select().from(integracaoRegemMister).where(eq(integracaoRegemMister.contaId, l.contaId)).limit(1);
+    return { avisosAoMister: situacaoDosAvisosAoMister(l, lerEstadoDoMister(m?.estado)) };
   }
 
   // ------------------------------------------------------------ distribuição
@@ -460,6 +471,7 @@ export class RegemService {
           contaNome: conta.nome,
           contaCnpj: cnpjDaConta(conta.cnpj),
           contaEmail: u.email,
+          opcionais: avisosAoMisterLigados() ? [PERMISSAO_DO_MISTER] : [],
         }),
       );
     } catch (erro) {
@@ -564,6 +576,9 @@ export class RegemService {
         `O Regem autorizou, mas o Regemcast ainda não está liberado para ler ${faltam.join(', ')}. Nada foi guardado; fale com o suporte do RegemCast.`,
       );
     }
+
+    // A empresa é lida com o token só das leituras: a permissão dos avisos ao Mister, opcional, vem da troca.
+    if (lg.permissoes.includes(PERMISSAO_DO_MISTER)) loja = { ...loja, escopos: [...new Set([...loja.escopos, PERMISSAO_DO_MISTER])] };
 
     const gravar = () =>
       this.ctx.comConta(contaId, async (db) => {

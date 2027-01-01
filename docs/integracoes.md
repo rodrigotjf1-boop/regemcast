@@ -596,6 +596,27 @@ autorização por clique do Regem (`docs/integracao-regemcast.md` de lá, seçã
   revogar no Regem, em Configurações › Aplicativos conectados: a leitura
   seguinte volta 401 e o cartão diz para conectar de novo.
 
+### Os avisos ao Mister: a campanha que espera aprovação (migration 056)
+
+O Regemcast conta ao Regem, só em fatos, que uma campanha espera a aprovação de
+uma pessoa (Padrão DMS §15.6); quem escreve a frase, escolhe a hora e avisa o
+dono é o Mister, do Regem. **Ninguém aprova por lá**: a aprovação continua só na
+tela do Regemcast, com o segundo fator (ver
+[`aprovacao-de-disparos.md`](aprovacao-de-disparos.md)), e o e-mail e o aviso no
+celular que já saem a quem aprova seguem iguais. Nasce **desligado**
+(`AVISOS_AO_MISTER=1` na API) e só vale para a conta conectada pelo clique.
+
+| Item | Como é |
+|---|---|
+| **Permissão** | Com a chave ligada, o pedido de conexão leva também `mister.propostas.enviar`, opcional. Quem já conectou usa **Conectar de novo pelo Regem** e liga a permissão lá. Sem ela na resposta, a conexão vale do mesmo jeito e nada sai. |
+| **Mandar** | `POST {Regem}/api/v1/integracao/mister/propostas`, na volta seguinte ao pedido nascer (até 1 min) e de hora em hora enquanto ele espera: a mesma `chave` (`regemcast/campanha/<id do pedido>`), o mesmo `desde` (a criação do pedido) e `lido_em` novo. O aviso vence com o pedido. O token do DMS ID é à parte, só com essa permissão; a assinatura (§9) usa o segredo da própria ligação. |
+| **O que vai** | O nome da campanha (sem link, telefone, e-mail nem aspas, até 60 letras), quantas pessoas recebem, o custo estimado (só quando a moeda é o real), a criação e o prazo do pedido. Nada do texto da mensagem, de quem pediu nem de quem recebe. |
+| **Encerrar** | `POST …/propostas/encerrar`: `resolvido` quando a pessoa aprova; `cancelado` quando ela recusa, o prazo acaba ou o pedido é cancelado. |
+| **Guardar** | `integracao_regem_mister` (uma linha por conta, RLS): o que está aberto, a espera pedida pelo Regem e a vez da cópia da API. Só a rotina escreve nela; desligar o Regem a apaga. |
+| **Respostas** | 401 do token: outro token, uma vez. Ligação inválida ou suspensa e permissão retirada: para até conectar de novo. 404: no dia seguinte. 429 e 503: o `Retry-After`. 400 e 422: o mesmo corpo não vai de novo. Sem resposta: a volta seguinte repete. O teto do Regem é de 20 avisos abertos; o resto espera a vez. |
+| **Na tela** | No cartão **Regem**: "Avisos ao Mister: ligados", "desligados (a empresa não deu a permissão)" ou "parados: conecte de novo". |
+| **Código** | `avisos-ao-mister.regras.ts` (puro) e `avisos-ao-mister.service.ts` (a cada minuto), em `backend/src/modules/regem/`. Testes: `avisos-ao-mister.regras.spec.ts` e `avisos-ao-mister.pg.spec.ts`. |
+
 ### Quem usa o Regem não paga o Regemcast
 
 Decisão do dono (30/09/2026). A conta **ligada** ao Regem é grátis enquanto a
