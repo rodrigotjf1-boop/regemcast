@@ -233,8 +233,14 @@ descrever('avisos ao Mister (Postgres)', () => {
   it('a resposta do primeiro aviso se perde: repete com a mesma chave, e encerra o que talvez entrou', async () => {
     const c = await conta();
     const id = await pedido(c);
-    regem.responder.propostas = () => 'cai';
+    let durante: unknown;
+    regem.responder.propostas = async () => {
+      durante ??= (await estado(c)).abertas;
+      return 'cai' as const;
+    };
     await depoisDe(1);
+    // anotado antes de mandar: a API que cai no meio do envio ainda sabe o que encerrar
+    expect(durante).toEqual({ [`regemcast/campanha/${id}`]: { loja: EMPRESA, desde: new Date(INICIO).toISOString(), enviadaEm: null } });
     await depoisDe(1);
     await decidir(id, 'recusado');
     await depoisDe(1);
@@ -376,7 +382,7 @@ descrever('avisos ao Mister (Postgres)', () => {
 
   it('conectaram de novo no meio do envio: a volta velha não grava a parada por cima da conexão nova', async () => {
     const c = await conta();
-    await pedido(c);
+    const id = await pedido(c);
     regem.responder.propostas = async () => {
       await conectarDeNovo(c);
       return problema(401, 'ligacao-invalida');
@@ -385,8 +391,9 @@ descrever('avisos ao Mister (Postgres)', () => {
     expect(await naTela(c)).toBe('ligados');
     // o que talvez entrou continua anotado, e a vez se solta sozinha
     regem.responder = {};
+    await decidir(id, 'recusado');
     await depoisDe(6);
-    expect(regem.envios()).toEqual(['aviso', 'aviso']);
+    expect(regem.envios()).toEqual(['aviso', 'encerrar cancelado']);
   });
 
   it('desligar o Regem apaga o que estava guardado, e nada mais sai', async () => {
@@ -405,6 +412,16 @@ descrever('avisos ao Mister (Postgres)', () => {
     agora += MIN;
     await Promise.all([avisos.volta(), copiaDaApi().volta()]);
     expect(regem.envios()).toEqual(['aviso']);
+
+    // na repetição, a outra cópia roda inteira enquanto o Regem ainda não respondeu à primeira
+    let cruzou = 0;
+    regem.responder.propostas = async () => {
+      if (++cruzou === 1) await copiaDaApi().volta();
+      return undefined;
+    };
+    await depoisDe(60);
+    expect(cruzou).toBe(1);
+    expect(regem.envios()).toEqual(['aviso', 'aviso']);
   });
 
   it('a falha de uma conta não para as outras, e uma conta não enxerga o guardado da outra', async () => {
