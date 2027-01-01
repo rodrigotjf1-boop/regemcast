@@ -30,7 +30,14 @@ comment on table integracao_regem_mister is
 
 select rc_rls_conta('integracao_regem_mister');
 
--- Conferencia no MESMO Run: as duas linhas tem de vir com `ok = true`.
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'regemcast_app') then
+    execute 'grant select, insert, update, delete on integracao_regem_mister to regemcast_app';
+  end if;
+end $$;
+
+-- Conferencia no MESMO Run: todas as linhas tem de vir com `ok = true`.
 select 'tabela integracao_regem_mister, com RLS forcado' as objeto,
        coalesce((select c.relrowsecurity and c.relforcerowsecurity from pg_class c
                   where c.oid = to_regclass(current_schema() || '.integracao_regem_mister')), false) as ok
