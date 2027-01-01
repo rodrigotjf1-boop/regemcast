@@ -1174,6 +1174,13 @@ export const integracaoRegemPedido = pgTable('integracao_regem_pedido', {
   usadoEm: timestamp('usado_em', { withTimezone: true }),
 });
 
+/** Os avisos ao Mister, do Regem (migration 056): o que está aberto lá. Só a rotina deles escreve aqui. */
+export const integracaoRegemMister = pgTable('integracao_regem_mister', {
+  contaId: uuid('conta_id').primaryKey(),
+  estado: jsonb('estado').notNull().default(sql`'{}'::jsonb`),
+  atualizadoEm: timestamp('atualizado_em', { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** O cliente do Regem ligado ao contato (migration 035). */
 export const integracaoRegemCliente = pgTable(
   'integracao_regem_cliente',

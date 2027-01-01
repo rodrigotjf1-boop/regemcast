@@ -375,6 +375,55 @@ descrever('a aprovação de disparos, no Postgres', () => {
     });
   });
 
+  // ------------------------------------------------- o portão da aprovação
+
+  /**
+   * O que outro sistema pede só sai depois de uma pessoa aprovar aqui (Padrão DMS §11). Os casos comuns do pacote
+   * provam cada recusa; estes, o caminho inteiro do pedido que nasce numa conversa, com a rotina rodando.
+   */
+  describe('nenhum disparo pedido por outro sistema sai sem uma pessoa aprovar', () => {
+    /** O que a rotina faz a cada volta, só com os pedidos da conta: vence, e executa os aprovados que não saíram. */
+    async function rotina(c: Conta): Promise<void> {
+      await servico.vencer();
+      for (const p of await servico.aprovadosParados()) if (p.contaId === c.contaId) await servico.executarNaConta(p.contaId, p.id);
+    }
+
+    it('o pedido de uma conversa, repetido: é o mesmo pedido, e nem repetir, nem a rotina, nem executar à força o faz sair', async () => {
+      const c = await novaConta();
+      const campanhaId = await novaCampanha(c);
+      const chave = `conversa-${randomUUID()}`;
+      const primeiro = await pedir(c, campanhaId, { chave, pedidoPor: { tipo: 'agente' } });
+      for (let i = 0; i < 3; i += 1) {
+        const de = await pedir(c, campanhaId, { chave, pedidoPor: { tipo: 'agente' } });
+        expect(de).toMatchObject({ novo: false, pedido: { id: primeiro.pedido.id, situacao: 'aguardando' } });
+        deslocamento += 60 * 60_000;
+        await rotina(c);
+      }
+      expect(await servico.executarNaConta(c.contaId, primeiro.pedido.id)).toBeNull();
+      expect(efeitos.get(campanhaId) ?? 0).toBe(0);
+      expect((await poolSuper.query('select status from campanha where id = $1', [campanhaId])).rows[0].status).toBe('rascunho');
+
+      // O prazo acaba sem ninguém decidir: vence, não sai, e a repetição devolve o vencido, sem abrir outro.
+      deslocamento += 24 * 60 * 60_000;
+      await rotina(c);
+      expect((await linha(primeiro.pedido.id)).situacao).toBe('vencido');
+      expect((await pedir(c, campanhaId, { chave })).pedido).toMatchObject({ id: primeiro.pedido.id, situacao: 'vencido' });
+      expect(efeitos.get(campanhaId) ?? 0).toBe(0);
+    });
+
+    it('aprovado e depois mudado (entrou gente no público): a rotina encerra, e nada sai', async () => {
+      const c = await novaConta();
+      const campanhaId = await novaCampanha(c);
+      const { pedido } = await pedir(c, campanhaId, { pedidoPor: { tipo: 'agente' } });
+      await aprovarComo(c, pedido.id);
+      await maisUmaPessoa(c, campanhaId);
+      deslocamento = 60 * 60_000;
+      await rotina(c);
+      expect(await linha(pedido.id)).toMatchObject({ situacao: 'cancelado', motivo: 'plano-mudou' });
+      expect(efeitos.get(campanhaId) ?? 0).toBe(0);
+    });
+  });
+
   // ------------------------------------------------------- o plano que muda
 
   describe('o plano prende o que sai', () => {

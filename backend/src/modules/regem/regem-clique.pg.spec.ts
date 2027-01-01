@@ -26,6 +26,7 @@ import { ContextoDb } from '../../db/contexto';
 import * as schema from '../../db/schema';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { cifrarToken, decifrarToken } from '../meta/cripto';
+import { PERMISSAO_DO_MISTER } from './avisos-ao-mister.regras';
 import { RegemCliente } from './regem.cliente';
 import { RegemService } from './regem.service';
 
@@ -47,7 +48,7 @@ descrever('"Conectar pelo Regem" no Postgres', () => {
   let poolSuper: Pool;
   let servico: RegemService;
   const fetchOriginal = global.fetch;
-  const NOMES = ['REGEM_CLIQUE', 'REGEM_API_URL', 'REGEM_APP_URL', 'APP_URL', 'DMS_ID_EMISSOR', 'HUB_APLICATIVO', 'HUB_SEGREDO'];
+  const NOMES = ['AVISOS_AO_MISTER', 'REGEM_CLIQUE', 'REGEM_API_URL', 'REGEM_APP_URL', 'APP_URL', 'DMS_ID_EMISSOR', 'HUB_APLICATIVO', 'HUB_SEGREDO'];
   const antes: Record<string, string | undefined> = {};
 
   /** O que a porta do Regem responde nesta vez (o DMS ID responde sozinho). */
@@ -72,6 +73,7 @@ descrever('"Conectar pelo Regem" no Postgres', () => {
       HUB_SEGREDO: 'segredo-de-teste-123456',
     });
     delete process.env.REGEM_APP_URL;
+    delete process.env.AVISOS_AO_MISTER;
     poolApp = new Pool({ connectionString: URL_APP, max: 4 });
     poolSuper = new Pool({ connectionString: URL_SUPER, max: 2 });
     const ctx = new ContextoDb(drizzle(poolApp, { schema }));
@@ -269,6 +271,26 @@ descrever('"Conectar pelo Regem" no Postgres', () => {
     const e = await falha(servico.iniciarClique(contaId, dono, { consentimento: true }));
     expect(e).toMatchObject({ status: 503, message: 'O Regem não aceitou abrir a conexão agora. Fale com o suporte do RegemCast.' });
     expect((await poolSuper.query('select 1 from integracao_regem_pedido where conta_id = $1', [contaId])).rows).toHaveLength(0);
+  });
+
+  it('com os avisos ao Mister ligados, o pedido leva a permissão deles; a conexão vale com ela ou sem ela', async () => {
+    process.env.AVISOS_AO_MISTER = '1';
+    try {
+      for (const [dadas, aparece] of [[[...NECESSARIAS, PERMISSAO_DO_MISTER], 'ligados'], [NECESSARIAS, 'sem_permissao']] as const) {
+        const { contaId, dono } = await novaConta();
+        await servico.iniciarClique(contaId, dono, { consentimento: true });
+        expect(stateDoPedido().scope).toBe(`clientes.ler pedidos.ler clientes.telefone.ler ${PERMISSAO_DO_MISTER}`);
+        regemEntrega(ligacaoNova(), [...dadas]);
+        // a empresa é lida com o token só das leituras: a permissão dos avisos não vem nela
+        regem.loja = () => ({ status: 200, corpo: { empresa_id: 'empresa-brasa', empresa_nome: 'Brasa Burger', lojas: [], escopos: NECESSARIAS } });
+        const r = await servico.concluirClique(contaId, dono, { code: 'c'.repeat(43), state: stateDoPedido().state, iss: ISS });
+        expect(r).toMatchObject({ situacao: 'conectado', regem: { ligado: true, avisosAoMister: aparece } });
+        const [linha] = (await poolSuper.query('select escopos from integracao_regem where conta_id = $1', [contaId])).rows;
+        expect([...linha.escopos].sort()).toEqual([...dadas].sort());
+      }
+    } finally {
+      delete process.env.AVISOS_AO_MISTER;
+    }
   });
 
   it('desligar a conexão do clique revoga a ligação no Regem', async () => {

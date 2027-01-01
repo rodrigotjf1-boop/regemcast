@@ -149,6 +149,7 @@ trabalho.
 | `cardapioweb.pedidos.fila` | `cardapioweb.pedidos.job.ts` | A cada 15 s, o job reserva até 8 lojas com a busca de pedidos pendente, entre todas as contas: um `update` com CTE materializada que só grava a trava (`pedidos_trava_ate`) e devolve o `conta_id`. O passo de cada loja — chamadas ao Cardápio Web, compras, totais — roda em `comConta`, e nenhuma transação fica aberta durante a chamada. |
 | `cardapioweb.saldos.fila` | `cardapioweb.saldos.job.ts` | A cada 10 s, o job reserva até 8 lojas com a leitura diária do cashback vencida (4h no fuso da conta), entre todas as contas: um `update` com CTE materializada que só grava a trava (`saldos_trava_ate`) e devolve o `conta_id`. O passo de cada loja — até 5 páginas de clientes, com os saldos e os bloqueios — roda em `comConta`, e nenhuma transação fica aberta durante a chamada ao Cardápio Web. |
 | `regem.fila` | `regem.job.ts` | A cada 20 s, o job reserva até 8 contas com a leitura do Regem pendente (leitura completa em andamento, ou em dia com a consulta das mudanças vencida), entre todas as contas: um `update` com CTE materializada que só grava a trava (`trava_ate`) e devolve o `conta_id`. O passo de cada conta — chamadas ao Regem, contatos, compras, totais — roda em `comConta`, e nenhuma transação fica aberta durante a chamada. |
+| `regem.mister` | `avisos-ao-mister.service.ts` | A cada minuto, com `AVISOS_AO_MISTER=1`, a rotina acha as contas conectadas pelo clique com a permissão dos avisos e uma campanha esperando aprovação, ou com um aviso ainda aberto no Regem, entre todas as contas: um `select` que só devolve o `conta_id`. A leitura do pedido, a vez da cópia da API e o que foi mandado rodam em `comConta`, e nenhuma transação fica aberta durante a chamada ao Regem. |
 
 **(B) O registro precisa sobreviver ao rollback da operação.**
 
@@ -220,7 +221,7 @@ o nome não for texto à vista. Completada em 27/09/2026 com 90 nomes; em
 (`auth.renovar`, `aviso.remover_dispositivo`, `aviso.alvos`,
 `aviso.limpar_tokens`) passaram para `comConta` — ficam 86, todos em um dos três
 motivos. Em 30/09/2026 entraram `regem.fila` e `distribuicao.regem` (a integração
-com o Regem): 88.
+com o Regem): 88. Em 01/01/2027 entrou `regem.mister` (os avisos ao Mister).
 
 ## Teste manual: provar que a RLS pega
 

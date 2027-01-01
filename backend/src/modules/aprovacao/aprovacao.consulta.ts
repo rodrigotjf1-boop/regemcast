@@ -39,6 +39,40 @@ export async function pedidoAbertoDaCampanha(db: Executor, contaId: string, camp
   return r.rows[0]?.id ?? null;
 }
 
+/** Um pedido como os avisos ao Mister (Regem) o leem: nada de quem pediu, de quem recebe nem do texto. */
+export interface PedidoParaOMister {
+  id: string;
+  situacao: string;
+  criadoEm: Date;
+  venceEm: Date;
+  nome: string;
+  pessoas: number;
+  moeda: string | null;
+  custoCentavos: number | null;
+}
+
+/** Os pedidos da conta que esperam uma pessoa, e os dos `ids` (os já avisados ao Mister) na situação em que estiverem. */
+export async function pedidosParaOMister(db: Executor, contaId: string, ids: readonly string[]): Promise<PedidoParaOMister[]> {
+  const r = (await db.execute(sql`
+    select id, situacao, criado_em, vence_em, plano ->> 'nome' as nome, plano -> 'publico' -> 'aceitaram' as pessoas,
+           plano -> 'custo' ->> 'moeda' as moeda, plano -> 'custo' -> 'estimadoCentavos' as custo
+      from acao_pedido
+     where conta_id = ${contaId}
+       and (situacao = 'aguardando' or id in (select x::uuid from jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) x))
+     order by criado_em, id
+  `)) as { rows: Array<Record<string, unknown>> };
+  return r.rows.map((l) => ({
+    id: String(l.id),
+    situacao: String(l.situacao),
+    criadoEm: new Date(l.criado_em as string),
+    venceEm: new Date(l.vence_em as string),
+    nome: String(l.nome ?? ''),
+    pessoas: Number(l.pessoas ?? NaN),
+    moeda: (l.moeda as string | null) ?? null,
+    custoCentavos: typeof l.custo === 'number' ? l.custo : null,
+  }));
+}
+
 /** A campanha travada para mudar (editar, excluir, disparar): a execução de um pedido trava a mesma linha. */
 export async function travarCampanha(db: Executor, contaId: string, campanhaId: string): Promise<void> {
   await db.execute(sql`select id from campanha where id = ${campanhaId} and conta_id = ${contaId} for update`);
